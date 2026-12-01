@@ -30,6 +30,7 @@ import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import type { AgendaWorkout } from "./workout-row"
 import type { RawNotification } from "@/lib/notifications"
 import { getNotificationTarget } from "@/lib/notification-target"
+import { useLastSessionHistory } from "@/lib/use-last-session-history"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -234,51 +235,6 @@ export function displayWorkoutFromNotification(n: RawNotification): DisplayWorko
     isCoachAssigned: true,
     isCoOp: false,
   }
-}
-
-// ── Last session history hook ─────────────────────────────────────────────
-
-function useLastSessionHistory(exerciseName: string, workoutDate?: string, subjectId?: number) {
-  const user = getUserInfo()
-  // Who the "last session" belongs to: the trainee the workout is assigned to,
-  // falling back to the signed-in user when the coach looks at their own routine.
-  const historyUserId = subjectId ?? user?.id
-  const [history, setHistory] = useState<Record<number, string>>({})
-
-  useEffect(() => {
-    if (!exerciseName || !historyUserId) return
-    let cancelled = false
-    setHistory({})
-    apiFetch<{ progression?: { date?: string; completed_at?: string; setNumber?: number; set_number?: number; weight?: number; weight_used?: number; weightUsed?: number; reps?: number; reps_completed?: number; repsCompleted?: number; weightUnit?: string; weight_unit?: string }[] }>(
-      `/workout-plans/users/${historyUserId}/progression?exercise=${encodeURIComponent(exerciseName)}`
-    ).then(d => {
-      if (cancelled) return
-      const rawLogs = d.progression ?? []
-      if (!rawLogs.length) return
-      const logsByDate: Record<string, typeof rawLogs> = {}
-      for (const l of rawLogs) {
-        const date = (l.date || l.completed_at || "").split("T")[0] || "unknown"
-        ;(logsByDate[date] ??= []).push(l)
-      }
-      const sorted = Object.keys(logsByDate).sort((a, b) => b.localeCompare(a))
-      const cutoff = workoutDate ?? getLocalISOString()
-      const targetDate = sorted.find(d => d < cutoff)
-      if (!targetDate) return
-      const map: Record<number, string> = {}
-      for (const l of logsByDate[targetDate]) {
-        const setNum = l.setNumber ?? l.set_number
-        const w = l.weight ?? l.weightUsed ?? l.weight_used
-        const r = l.reps ?? l.repsCompleted ?? l.reps_completed
-        // Compact `20×10`: the header above already says whether this row is
-        // measured in kg or in plates, and 42px of table cannot fit "20kg×10".
-        if (setNum != null && w != null && r != null) map[setNum] = `${formatDecimal(w)}×${r}`
-      }
-      setHistory(map)
-    }).catch(() => {})
-    return () => { cancelled = true }
-  }, [exerciseName, historyUserId, workoutDate]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  return history
 }
 
 // ── Date grouping ─────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import { NumberField } from "@/components/ui/number-field"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { useLastSessionHistory } from "@/lib/use-last-session-history"
 import {
   buildPrescriptionPayload,
   countLoggedSets,
@@ -23,14 +24,55 @@ import {
 } from "./exercise-reorder"
 
 /**
+ * The trainee's load in the previous session of one exercise, one chip per set.
+ *
+ * Its own component because hooks cannot be called inside the `draft.map` that
+ * renders the rows, and because each row needs its own exercise. It renders
+ * nothing until there is history, so a brand-new exercise does not flash an
+ * empty "Anterior" label.
+ */
+function PreviousSessionChips({ exerciseName, workoutDate, subjectId }: {
+  exerciseName: string
+  /** Day of the routine being edited; history is the session before it. */
+  workoutDate?: string
+  /** Whose logs to read (the assigned trainee), defaulting to the signed-in user. */
+  subjectId?: number
+}) {
+  const { t } = useT()
+  const history = useLastSessionHistory(exerciseName, workoutDate, subjectId)
+  const entries = Object.entries(history).sort((a, b) => Number(a[0]) - Number(b[0]))
+  if (entries.length === 0) return null
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      <span className="text-[9px] font-bold uppercase tracking-wider text-[#555555]">
+        {t.workouts?.lastColumn || "Last"}
+      </span>
+      {entries.map(([setNum, value]) => (
+        <span
+          key={setNum}
+          title={`${t.workouts?.setColumn || "Set"} ${setNum}`}
+          className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+          style={{ backgroundColor: "rgba(0,255,255,0.08)", color: "#00ffff" }}
+        >
+          {value}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/**
  * In-place prescription editor.
  *
  * It replaces the read-only exercise list of a session while the routine is being
  * retuned: drag & drop to reorder, a bin per exercise, an "add exercise" button and
- * the sets/reps/load fields right on the card. The whole list is a local draft, so
- * cancelling never touches the database and saving is a single
- * `PUT /workout-plans/:id` — the route applies it as a diff by row id, which is what
- * keeps every logged set of the exercises that stay in the list.
+ * the sets/reps/load fields right on the card. Under each exercise it shows the load
+ * the trainee lifted in the previous session (the same "Anterior" the read-only table
+ * has), so retuning a weight does not mean leaving the sheet to check history.
+ * The whole list is a local draft, so cancelling never touches the database and
+ * saving is a single `PUT /workout-plans/:id` — the route applies it as a diff by row
+ * id, which is what keeps every logged set of the exercises that stay in the list.
  *
  * Both hosts (the session sheet and the coach's trainee detail) mount this same
  * component; nothing here knows which one it is in.
@@ -60,6 +102,11 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
   // The grip, the long-press on the card and the up/down arrows all funnel into
   // this one move, exactly like the create builder does.
   const reorder = useExerciseReorder((from, to) => setDraft((prev) => moveItem(prev, from, to)))
+
+  // Who the "Anterior" chips read (the assigned trainee, or the signed-in user
+  // for their own routine) and the day that history must be older than.
+  const historyUserId = targetUserId ?? user?.id
+  const workoutDate = plan.scheduledDate ? plan.scheduledDate.split("T")[0] : undefined
 
   const patchRow = (rowId: string, patch: Partial<DraftExercise>) =>
     setDraft((prev) => prev.map((row) => (row.rowId === rowId ? { ...row, ...patch } : row)))
@@ -194,6 +241,17 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* What the trainee lifted last time — the same "Anterior" the
+                  read-only table shows, so retuning a load does not mean leaving
+                  the sheet to check history. Cardio has no load to compare. */}
+              {!row.isCardio && (
+                <PreviousSessionChips
+                  exerciseName={row.name}
+                  workoutDate={workoutDate}
+                  subjectId={historyUserId}
+                />
+              )}
 
               {logged.total > 0 && (
                 <p
