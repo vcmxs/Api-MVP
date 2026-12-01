@@ -932,6 +932,54 @@ an orphaned head falls back to the previous row's rest (or 60); lowering `sets` 
 set and deleting an exercise with logs are the only two changes reported by `findDroppedLogSets`; cardio
 rows send `is_cardio: 1` with `targetDuration`; empty-name rows are dropped. `node --check` on both
 backend files and a `GET /dashboard` / `GET /` against the dev server (200) confirm the new components
+
+## Assigned-routine delete confirmation + previous load in the editor (2026-11-30)
+
+**Reported.** In the coach's trainee detail, deleting a day opened what looked like a transparent
+confirmation dialog: it painted over the routine sheet but neither *Cancelar* nor *Eliminar* did
+anything. Second request: when retuning an assigned routine, see the trainee's previous load for each
+exercise (the "Anterior" column existed only in the read-only table).
+
+**Root cause of the dead dialog.** The confirmation was hand-rolled (`fixed inset-0 z-[300]` plus a
+panel) and rendered as a sibling of the routine `Sheet`. `Sheet` is a Radix `Dialog`, and
+`@radix-ui/react-dismissable-layer` sets `document.body.style.pointerEvents = "none"` while a modal
+layer is open, re-enabling pointer events only on its own content node. The hand-rolled panel lived
+outside that node, so it inherited `pointer-events: none`: visible, unclickable, and also unreachable
+by keyboard because the sheet layer traps focus and `aria-hidden`s the rest of the document.
+
+**Fix (`frontend/components/dashboard/trainee-detail.tsx`).** The confirmation is now a portalled
+`Dialog` / `DialogContent` / `DialogTitle` / `DialogDescription` with `overlayZIndex={400}` (the pattern
+`ExercisePickerSheet` and `ExerciseReferenceDialog` already use to sit above a sheet). It keeps the same
+markup, copy and buttons; `onOpenChange` ignores Escape/overlay while `deletingWorkout` is true so the
+panel cannot disappear mid-request, and the delete button now returns focus to it when closed. Chosen
+over lowering `z-index` or adding `pointer-events-auto`: those would leave the panel outside the
+dismissable-layer stack, so Escape would close the wrong layer and the sheet would keep the page
+`aria-hidden` while the confirmation was on screen.
+
+**Previous load (`frontend/lib/use-last-session-history.ts`, new).** `useLastSessionHistory()` was
+lifted verbatim out of `workouts-view.tsx` (both hosts now import the shared hook) and hardened: the
+cutoff date is normalised with `.split("T")[0]`, because comparing a `YYYY-MM-DD` log date against a
+full ISO `scheduledDate` sorts the same day *after* it and leaks the current session's own sets into
+the "Anterior" column. The semantics are unchanged: newest session **strictly before** the routine's
+date, belonging to `targetUserId ?? user.id`, formatted compactly as `62.5×12`.
+
+`workout-prescription-editor.tsx` gained a small `PreviousSessionChips` child (hooks cannot be called
+inside the `draft.map` that renders the rows) mounted under every non-cardio row, using
+`plan.scheduledDate.split("T")[0]` and `targetUserId ?? user?.id`. It renders nothing until history
+exists, refetches only when the exercise name changes, and therefore shows the same numbers the
+read-only table shows, without leaving the sheet. No API or schema change:
+`GET /workout-plans/users/:id/progression?exercise=…` was already serving the read-only column.
+
+**Validation run.** `cd frontend && node_modules\.bin\tsc.cmd --noEmit` clean and `npm run build`
+(Next 16.2.0, Turbopack) compiles and type-checks all 15 routes. ESLint still cannot run (the repo has
+no config file and the installed eslint is v10).
+
+**Pending browser QA.** Coach → *Alumnos* → trainee → day with exercises → *Eliminar*: the dialog must
+be opaque, *Cancelar* and *Eliminar* must respond, Escape must close only the dialog and leave the
+sheet open, and the day must disappear from the list after confirming. Then *Editar* on a day with
+history: the "Anterior" chips must match the read-only table (also in EN, and for an exercise with no
+history, which should show no chips, and a cardio row, which should never show them).
+
 compile. `npm run lint` in `frontend` is broken independently of this change: `eslint .` resolves
 ESLint 10 while the project has no `eslint.config.*`.
 
