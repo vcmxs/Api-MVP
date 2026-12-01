@@ -275,8 +275,10 @@ export default function Dashboard() {
                 )}
               </button>
 
+              {/* Mobile: the panel is anchored to the viewport with 16px gutters so it can never clip
+                  off-screen; from `sm` up it is the original dropdown aligned to the bell. */}
               {bellOpen && (
-                <div className="absolute right-0 top-12 z-50 w-96 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/[0.08] bg-[#161b22] shadow-2xl">
+                <div className="fixed inset-x-4 top-24 z-50 max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-2xl border border-white/[0.08] bg-[#161b22] shadow-2xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:max-h-none sm:w-96 sm:overflow-visible">
                   <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
                     <span className="text-sm font-bold text-white">{t.notifications.title}</span>
                     <button
