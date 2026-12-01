@@ -1034,3 +1034,64 @@ dropdown is identical to before. Check the ES locale copy too.
 
 **Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
 
+
+## 1RM history chart: month/year filter and per-set tooltips (2026-12-01)
+
+**Reported.** The 1RM tab of *Estadísticas* drew every session the trainee had ever logged in one
+line, and the tooltip was a bare number ("104"). A long history was unreadable, and nothing on the
+chart said which set the estimate came from.
+
+**What changed (`frontend/components/dashboard/progression-view.tsx` only, plus locales).** The
+chart is now period-scoped and the tooltip is a real popup:
+
+- A segmented `Month | Year` picker (`aria-pressed`) plus `‹ ›` arrows. `monthAnchor` is a `Date`
+  pinned to day 1 and `yearAnchor` a number, so DST and month lengths cannot drift. The next arrow is
+  `disabled` once the anchor is the current month/year, and `shiftPeriod()` clears the pinned point.
+  `switchRangeMode()` carries the anchor across granularities (month → the same year, year → the same
+  month of that year) instead of jumping to "now".
+- On load the view auto-anchors to the **most recent period that actually has 1RM data**
+  (`latest.date || latest.completed_at`), so a trainee whose last session was three months ago opens
+  on a chart with a line instead of an empty grid.
+- `oneRmPoints` is the parsed, time-sorted list of every logged set that has an estimate
+  (`oneRepMax ?? one_rep_max`, plate-stack rows filtered out). `chartPoints` derives the plotted line
+  from it: month mode dedupes to **one point per session date keeping the highest estimate** (that is
+  exactly what the `i` dialog promises), year mode keeps the **peak of each month** and **omits empty
+  months** (they are skipped, never plotted as 0, and the x axis uses the short month name).
+- `ChartTooltip` replaces the old `formatter`. It shows the long locale date, `Est. 1RM`, and the set
+  that produced it — `120kg × 10`, `Set 3`, `RPE 8` / `RIR 2` when present. `ChartPointDetail` is the
+  same card pinned under the chart, because hover does not exist on touch: `renderDot` renders a
+  clickable `<circle>` (forwarding Recharts' `key`, otherwise React logs the array-key warning) and
+  the pin has an explicit close button.
+- `chartUnit` is derived from the plotted sets (most frequent `weight_unit`, `kg` fallback) instead of
+  the Y axis being hardcoded to `kg`. `periodSetCount` counts **raw sets** in the period so the header
+  can show "18 sets logged" next to e.g. "Nov 2026" without being confused with the number of dots.
+- An empty period renders `noDataInPeriod` **inside the card** with the picker still visible, and the
+  card itself appears when `oneRmPoints.length > 0` — not `chartPoints.length` — so the arrows stay
+  usable while browsing months that have no data.
+- New i18n keys in both locales: `progressionView.rangeMonth`, `rangeYear`, `noDataInPeriod`,
+  `prevPeriod`, `nextPeriod`. `infoStep1Text` was corrected to describe what the code actually does
+  ("the set with the highest estimated 1RM of each session date is selected").
+
+**Why the backend is untouched.** `GET /workout-plans/users/:id/progression?exercise=…` already
+returns one row per logged set with `set_number`, `rpe`, `rir` and `one_rep_max`, so the popup is
+pure frontend work. Recent Logs and the *View all* modal keep reading `progressionData` (full
+history) and are not filtered by the picker — the period filter is chart-only by design.
+
+**Validation run.** `cd frontend && node_modules\.bin\tsc.cmd --noEmit` clean, and a full
+`npm run build` (Next 16.2.0, Turbopack) compiled in 8.9 s, type-checked in 17.2 s and prerendered
+the same 15 routes with `EXIT=0`. A throwaway Node simulation of the derivation confirmed the
+same-day dedupe, the time ordering, the unit fallback, the empty-period case and that plate-stack
+rows never reach the chart. `git diff --stat` covers exactly three files
+(`progression-view.tsx`, `en.ts`, `es.ts`). ESLint remains unavailable in this repo (no `eslint` in
+`devDependencies`).
+
+**Pending browser QA.** *Estadísticas* → 1RM tab: switch Mes/Año, walk the arrows both ways and
+confirm the next arrow stops at the current period; a month with no data keeps the controls and shows
+the empty message; two sets on the same day collapse to the single best estimate; a year with one
+logged month draws one dot; changing trainee/exercise re-anchors; hovering shows the set card and
+clicking/tapping a dot pins it (and the pin closes); an exercise logged only with plate stacks keeps
+the card but stays empty. Check the unit on mixed kg/lb data and that Recent Logs / *Ver todos* still
+list the full history, in both locales.
+
+**Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
+
