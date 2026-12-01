@@ -18,6 +18,7 @@ import {
   type PrescriptionSaveResult,
 } from "@/lib/workout-prescription"
 import { ExercisePickerSheet, type PickedExercise } from "./exercise-picker-sheet"
+import { EffortFields } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, useExerciseReorder,
@@ -125,6 +126,11 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
         isCardio: picked.isCardio,
         exerciseId: undefined,
         logs: [],
+        // The old exercise's target effort means nothing for the new movement.
+        rpe: null,
+        rir: null,
+        trackRpe: false,
+        trackRir: false,
       })
     } else {
       setDraft((prev) => [...prev, newDraftExercise(picked.name, picked.isCardio)])
@@ -329,6 +335,18 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                   </>
                 )}
               </div>
+
+              {/* Target effort. Hidden on cardio because the session table never
+                  asks for RPE/RIR on a time/distance set. */}
+              {!row.isCardio && (
+                <EffortFields
+                  rpe={row.rpe}
+                  rir={row.rir}
+                  trackRpe={row.trackRpe}
+                  trackRir={row.trackRir}
+                  onChange={(patch) => patchRow(row.rowId, patch)}
+                />
+              )}
             </div>
           </div>
         )

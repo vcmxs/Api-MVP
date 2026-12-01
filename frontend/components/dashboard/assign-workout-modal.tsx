@@ -17,6 +17,7 @@ import { useT } from "@/lib/i18n"
 import { formatLoad, normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { isPaymentInactive } from "@/lib/trainee-payment"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
+import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
@@ -61,7 +62,7 @@ interface ApiProgramWorkout {
   id: number
   name: string
   description?: string
-  exercises?: { id: number; name: string; nameCanonical?: string; exerciseLibraryId?: number | null; exercise_library_id?: number | null; sets: number; reps: number; targetWeight?: number; target_weight?: number; weightUnit?: string; weight_unit?: string; notes?: string; is_cardio?: boolean | number; track_rpe?: boolean | number; track_rir?: boolean | number; restTime?: number; rest_time?: number }[]
+  exercises?: { id: number; name: string; nameCanonical?: string; exerciseLibraryId?: number | null; exercise_library_id?: number | null; sets: number; reps: number; targetWeight?: number; target_weight?: number; weightUnit?: string; weight_unit?: string; notes?: string; is_cardio?: boolean | number; track_rpe?: boolean | number; track_rir?: boolean | number; trackRpe?: boolean | number; trackRir?: boolean | number; rpe?: number | null; rir?: number | null; restTime?: number; rest_time?: number }[]
 }
 
 interface Trainee {
@@ -107,14 +108,20 @@ interface BuilderExercise {
   notes: string
   isCardio: boolean
   isSuperset?: boolean
+  /** Target effort of the exercise and whether the trainee must report it. */
+  rpe?: number | null
+  rir?: number | null
+  trackRpe?: boolean
+  trackRir?: boolean
 }
 
 // ── Mini exercise row for the builder ─────────────────────────────────────
 
-function BuilderRow({ ex, index, onChange, onRemove, onPick, lastHistory, dragHandle, reorderArrows }: {
+function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, lastHistory, dragHandle, reorderArrows }: {
   ex: BuilderExercise
   index: number
   onChange: (id: string, field: keyof BuilderExercise, value: string | number) => void
+  onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void
   onPick: (id: string) => void
   lastHistory?: Record<number, string>
@@ -176,6 +183,16 @@ function BuilderRow({ ex, index, onChange, onRemove, onPick, lastHistory, dragHa
           </>
         )}
       </div>
+      {!ex.isCardio && (
+        <EffortFields
+          rpe={ex.rpe}
+          rir={ex.rir}
+          trackRpe={ex.trackRpe}
+          trackRir={ex.trackRir}
+          onChange={(patch) => onEffortChange(ex.id, patch)}
+          inputClassName="bg-[#161b22]"
+        />
+      )}
       <div className="mt-2">
         <label className="mb-1 block text-[10px] text-[#555555]">{t.workouts.coachNote}</label>
         <textarea
@@ -317,6 +334,12 @@ export function AssignWorkoutModal({
       notes: getCoachNoteDraft(ex.notes, user?.id),
       isCardio: !!ex.is_cardio,
       isSuperset: ex.restTime === -1 || (ex as any).rest_time === -1,
+      // The effort target and its two flags travel with the row: dropping them
+      // here is what used to turn RPE/RIR off on every assignment.
+      rpe: ex.rpe ?? null,
+      rir: ex.rir ?? null,
+      trackRpe: !!(ex.trackRpe ?? ex.track_rpe ?? 0),
+      trackRir: !!(ex.trackRir ?? ex.track_rir ?? 0),
     })))
   }
 
@@ -376,7 +399,10 @@ export function AssignWorkoutModal({
 
   const addBuilderEx = () => {
     const newId = newExerciseRowId()
-    setBuildExercises(prev => [...prev, { id: newId, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false, isSuperset: false }])
+    setBuildExercises(prev => [...prev, {
+      id: newId, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "",
+      isCardio: false, isSuperset: false, trackRpe: false, trackRir: false, rpe: null, rir: null,
+    }])
     setPickerTargetId(newId)
   }
 
@@ -384,6 +410,9 @@ export function AssignWorkoutModal({
     setBuildExercises(prev => prev.map(ex => ex.id === id
       ? { ...ex, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
       : ex))
+
+  const updateBuilderEffort = (id: string, patch: EffortPatch) =>
+    setBuildExercises(prev => prev.map(ex => ex.id === id ? { ...ex, ...patch } : ex))
 
   const removeBuilderEx = (id: string) =>
     setBuildExercises(prev => prev.filter(ex => ex.id !== id))
@@ -406,6 +435,8 @@ export function AssignWorkoutModal({
           isCardio,
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           exerciseId: ex.name === exName ? ex.exerciseId : undefined,
+          // A different movement means a different effort target.
+          ...(ex.name === exName ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
         }
       : ex))
   }
@@ -487,6 +518,12 @@ export function AssignWorkoutModal({
         notesTouched: false,
         isCardio: ex.isCardio,
         isSuperset: Boolean(ex.isSuperset),
+        // Without these the payload builder has nothing to send for a new
+        // assignment and the template's RPE/RIR would be dropped.
+        rpe: ex.rpe ?? null,
+        rir: ex.rir ?? null,
+        trackRpe: ex.trackRpe ?? false,
+        trackRir: ex.trackRir ?? false,
       }))
       const exercises = buildPrescriptionPayload(
         draftRows,
@@ -692,6 +729,9 @@ export function AssignWorkoutModal({
                               weightUnit: ex.weightUnit ?? ex.weight_unit ?? "kg",
                               notes: ex.notes, is_cardio: ex.is_cardio,
                               track_rpe: ex.track_rpe, track_rir: ex.track_rir,
+                              trackRpe: ex.trackRpe ?? ex.track_rpe,
+                              trackRir: ex.trackRir ?? ex.track_rir,
+                              rpe: ex.rpe, rir: ex.rir,
                               // `restTime: -1` marks a bi-serie row; losing it here
                               // would drop the pairing when the workout is loaded.
                               restTime: ex.restTime ?? ex.rest_time,
@@ -797,7 +837,7 @@ export function AssignWorkoutModal({
                             </div>
                           )}
                           <BuilderRow ex={ex} index={i}
-                            onChange={updateBuilderEx} onRemove={removeBuilderEx}
+                            onChange={updateBuilderEx} onEffortChange={updateBuilderEffort} onRemove={removeBuilderEx}
                             onPick={(id) => setPickerTargetId(id)}
                             lastHistory={lastSessionLogs[ex.id]}
                             dragHandle={<DragHandle index={i} reorder={reorder} />}

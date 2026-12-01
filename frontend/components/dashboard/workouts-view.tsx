@@ -23,8 +23,10 @@ import { ExerciseNoteEntry, parseExerciseNotes, serializeCoachNote } from "@/lib
 import { useLanguage, useT } from "@/lib/i18n"
 import type { TranslationKeys } from "@/locales/en"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
+import { EffortFields, type EffortPatch } from "./effort-fields"
 import { WorkoutPrescriptionEditor } from "./workout-prescription-editor"
 import type { PrescriptionExercise } from "@/lib/workout-prescription"
+import { DEFAULT_RIR, DEFAULT_RPE, rirColor, rpeColor } from "@/lib/intensity"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import type { AgendaWorkout } from "./workout-row"
@@ -52,6 +54,20 @@ import {
  */
 const SET_TABLE_GRID =
   "grid min-w-0 grid-cols-[24px_minmax(42px,max-content)_minmax(0,1fr)_minmax(0,1fr)_50px] items-center gap-1 sm:grid-cols-[28px_minmax(48px,max-content)_minmax(0,1fr)_minmax(0,0.8fr)_60px] sm:gap-2"
+
+/**
+ * Same table with the two effort columns the exercise asked for (`track_rpe` /
+ * `track_rir`). RPE and RIR are *per set* values, so they sit between reps and
+ * the actions block — and the header, the rows and the superset tables all have
+ * to use this exact template or the columns stop lining up.
+ */
+const SET_TABLE_GRID_INTENSITY =
+  "grid min-w-0 grid-cols-[24px_minmax(40px,max-content)_minmax(0,1fr)_minmax(0,1fr)_38px_38px_50px] items-center gap-1 sm:grid-cols-[28px_minmax(44px,max-content)_minmax(0,1fr)_minmax(0,0.8fr)_46px_46px_60px] sm:gap-2"
+
+/** Grid template of a set table that may or may not have effort columns. */
+function setTableGrid(showEffort: boolean): string {
+  return showEffort ? SET_TABLE_GRID_INTENSITY : SET_TABLE_GRID
+}
 
 /**
  * Header of the weight column. A plate-stack load is a plate *count*, not a
@@ -399,12 +415,22 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
   const { t } = useT()
   const weightUnit = exercise.weight_unit ?? exercise.weightUnit
   const weightLabel = weightColumnLabel(exercise, t)
+  // Effort columns exist only when the plan asked the trainee for them.
+  const showRpe = !!Number(exercise.track_rpe ?? exercise.trackRpe ?? 0)
+  const showRir = !!Number(exercise.track_rir ?? exercise.trackRir ?? 0)
+  const showEffort = showRpe || showRir
+  const grid = setTableGrid(showEffort)
   const [editing, setEditing] = useState(false)
   // Numeric state, not the raw input string: `NumberField` keeps its own text
   // draft while typing, so "2." is never collapsed to "2" and `parseFloat("")`
   // can no longer silently turn a decimal attempt into 0.
   const [weight, setWeight] = useState(0)
   const [reps, setReps] = useState(0)
+  // Actual effort of this set, seeded from the log and falling back to the
+  // exercise's target so the trainee only has to nudge a number that is already
+  // in the right ballpark.
+  const [rpe, setRpe] = useState(DEFAULT_RPE)
+  const [rir, setRir] = useState(DEFAULT_RIR)
   const [saving, setSaving] = useState(false)
 
   // Track whether the user has manually edited either input.
@@ -423,6 +449,8 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
     const logReps   = log?.reps_completed ?? log?.repsCompleted
     setWeight(logWeight != null ? toFiniteNumber(logWeight) : toFiniteNumber(exercise.target_weight ?? exercise.targetWeight))
     setReps(logReps != null ? toFiniteNumber(logReps) : toFiniteNumber(exercise.reps))
+    setRpe(log?.rpe != null ? toFiniteNumber(log.rpe) : toFiniteNumber(exercise.rpe ?? DEFAULT_RPE))
+    setRir(log?.rir != null ? toFiniteNumber(log.rir) : toFiniteNumber(exercise.rir ?? DEFAULT_RIR))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // On subsequent renders, only sync if:
@@ -439,6 +467,8 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
       const logReps   = log?.reps_completed ?? log?.repsCompleted
       setWeight(logWeight != null ? toFiniteNumber(logWeight) : toFiniteNumber(exercise.target_weight ?? exercise.targetWeight))
       setReps(logReps != null ? toFiniteNumber(logReps) : toFiniteNumber(exercise.reps))
+      setRpe(log?.rpe != null ? toFiniteNumber(log.rpe) : toFiniteNumber(exercise.rpe ?? DEFAULT_RPE))
+      setRir(log?.rir != null ? toFiniteNumber(log.rir) : toFiniteNumber(exercise.rir ?? DEFAULT_RIR))
       if (justCompleted) userEdited.current = false // reset dirty flag after confirmed save
     }
   }, [log, exercise, isDone]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -453,6 +483,10 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         weightUsed: weight,
         repsCompleted: Math.round(reps),
         weightUnit: exercise.weightUnit ?? exercise.weight_unit ?? "kg",
+        // Actual effort of the set. Only sent for the columns the plan tracks,
+        // so turning RPE off in the prescription clears it on the next save.
+        rpe: showRpe ? Math.round(rpe) : null,
+        rir: showRir ? Math.round(rir) : null,
         completed: true,
       }
       if (log?.id) {
@@ -497,11 +531,21 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
       ? "—"
       : isPlatesUnit(weightUnit) ? formatDecimal(roWeight) : formatLoad(roWeight, weightUnit, t.workouts.loadPlates)
     return (
-      <div className={cn(SET_TABLE_GRID, "rounded-lg px-2 py-2 sm:px-3")} style={{ backgroundColor: isDone ? "rgba(0,255,136,0.06)" : "rgba(255,255,255,0.03)" }}>
+      <div className={cn(grid, "rounded-lg px-2 py-2 sm:px-3")} style={{ backgroundColor: isDone ? "rgba(0,255,136,0.06)" : "rgba(255,255,255,0.03)" }}>
         <span className="truncate text-sm font-bold" style={{ color: isDone ? "#00ff88" : "#888888" }}>{setNumber}</span>
         <span className="whitespace-normal break-words text-center text-[10px] font-bold leading-tight tabular-nums" style={{ color: lastHistory ? "#00ffff" : "#444444" }}>{lastHistory ?? "—"}</span>
         <span className="truncate text-center text-sm font-medium text-white" title={roWeight != null ? formatLoad(roWeight, weightUnit, t.workouts.loadPlates) : undefined}>{roWeightCell}</span>
         <span className="truncate text-center text-sm font-medium text-white">{roReps ?? "—"}</span>
+        {showRpe && (
+          <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
+            {log?.rpe ?? "—"}
+          </span>
+        )}
+        {showRir && (
+          <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rirColor(log?.rir) ?? "#555555" }}>
+            {log?.rir ?? "—"}
+          </span>
+        )}
         <span aria-hidden />
       </div>
     )
@@ -517,11 +561,21 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
       ? "—"
       : isPlatesUnit(weightUnit) ? formatDecimal(w) : formatLoad(w, weightUnit, t.workouts.loadPlates)
     return (
-      <div className={cn(SET_TABLE_GRID, "rounded-lg px-2 py-2 sm:px-3")} style={{ backgroundColor: "rgba(0,255,136,0.06)" }}>
+      <div className={cn(grid, "rounded-lg px-2 py-2 sm:px-3")} style={{ backgroundColor: "rgba(0,255,136,0.06)" }}>
         <span className="truncate text-sm font-bold text-[#00ff88]">{setNumber}</span>
         <span className="whitespace-normal break-words text-center text-[10px] font-bold leading-tight tabular-nums" style={{ color: lastHistory ? "#00ffff" : "#444444" }}>{lastHistory ?? "—"}</span>
         <span className="truncate text-center text-sm font-medium text-white" title={w != null ? formatLoad(w, weightUnit, t.workouts.loadPlates) : undefined}>{weightCell}</span>
         <span className="truncate text-center text-sm font-medium text-white">{r ?? "—"}</span>
+        {showRpe && (
+          <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
+            {log?.rpe ?? "—"}
+          </span>
+        )}
+        {showRir && (
+          <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rirColor(log?.rir) ?? "#555555" }}>
+            {log?.rir ?? "—"}
+          </span>
+        )}
         <div className="flex items-center justify-end gap-0.5 sm:gap-1">
           <button onClick={() => setEditing(true)} className="flex h-6 w-6 items-center justify-center rounded text-[#555555] transition-colors hover:text-[#00ffff]" title={t.workouts.editSet}>
             <Pencil className="h-3 w-3" />
@@ -536,7 +590,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
 
   // Editable row (pending or editing a completed set)
   return (
-    <div className={cn(SET_TABLE_GRID, "rounded-lg px-2 py-1.5 sm:px-3")} style={{ backgroundColor: "rgba(255,255,255,0.03)" }}>
+    <div className={cn(grid, "rounded-lg px-2 py-1.5 sm:px-3")} style={{ backgroundColor: "rgba(255,255,255,0.03)" }}>
       <span className="truncate text-sm font-bold text-[#888888]">{setNumber}</span>
       <span className="whitespace-normal break-words text-center text-[10px] font-bold leading-tight tabular-nums text-[#555555]">{lastHistory ?? "—"}</span>
       <NumberField
@@ -558,6 +612,30 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         aria-label={t.workouts.repsColumn}
         className="min-w-0 px-1.5 py-1.5 text-center text-sm"
       />
+      {showRpe && (
+        <NumberField
+          value={rpe}
+          onChange={(next) => { userEdited.current = true; setRpe(next) }}
+          decimal={false}
+          min={0}
+          max={10}
+          aria-label={t.workouts.rpeLabel}
+          className="min-w-0 px-1 py-1.5 text-center text-sm font-bold"
+          style={{ color: rpeColor(rpe) ?? "#ffd700", borderColor: `${rpeColor(rpe) ?? "#ffd700"}55` }}
+        />
+      )}
+      {showRir && (
+        <NumberField
+          value={rir}
+          onChange={(next) => { userEdited.current = true; setRir(next) }}
+          decimal={false}
+          min={0}
+          max={10}
+          aria-label={t.workouts.rirLabel}
+          className="min-w-0 px-1 py-1.5 text-center text-sm font-bold"
+          style={{ color: rirColor(rir) ?? "#ffd700", borderColor: `${rirColor(rir) ?? "#ffd700"}55` }}
+        />
+      )}
       <div className="flex items-center justify-end gap-0.5 sm:gap-1">
         {editing && (
           <button onClick={() => setEditing(false)} className="flex h-6 w-6 items-center justify-center rounded text-[#555555] hover:text-white sm:h-7 sm:w-7">
@@ -720,6 +798,9 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
 }) {
   const lastHistory = useLastSessionHistory(exercise.name, workoutDate, traineeId)
   const isCardio = !!(exercise.is_cardio || exercise.isCardio)
+  // Superset members carry their own effort flags, so each table decides.
+  const showRpe = !!Number(exercise.track_rpe ?? exercise.trackRpe ?? 0)
+  const showRir = !!Number(exercise.track_rir ?? exercise.trackRir ?? 0)
   const { t } = useT()
 
   return (
@@ -733,6 +814,12 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
           <p className="ml-5 text-[10px] text-[#888888]">
             {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {exercise.reps} {t.traineeDetail?.reps || "reps"}
             {(exercise.target_weight ?? exercise.targetWeight) != null && Number(exercise.target_weight ?? exercise.targetWeight) > 0 && ` @ ${formatLoad(exercise.target_weight ?? exercise.targetWeight, exercise.weight_unit ?? exercise.weightUnit, t.workouts.loadPlates)}`}
+            {showRpe && exercise.rpe != null && (
+              <span className="ml-1.5 font-bold" style={{ color: rpeColor(exercise.rpe) }}>RPE {exercise.rpe}</span>
+            )}
+            {showRir && exercise.rir != null && (
+              <span className="ml-1.5 font-bold" style={{ color: rirColor(exercise.rir) }}>RIR {exercise.rir}</span>
+            )}
           </p>
         </div>
         {setNum === 1 && <ExerciseReferenceButton exerciseName={exercise.name} targetUserId={traineeId} />}
@@ -741,11 +828,13 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
       <ExerciseNotesPanel exercise={exercise} workoutId={workoutId} coachId={coachId} traineeId={traineeId} onRefresh={onRefresh} />
 
       {!isCardio && (
-        <div className={cn(SET_TABLE_GRID, "mb-1 px-2 py-0.5 text-[9px] font-bold uppercase tracking-normal text-[#888888] sm:px-3 sm:text-[10px] sm:tracking-wider")}>
+        <div className={cn(setTableGrid(showRpe || showRir), "mb-1 px-2 py-0.5 text-[9px] font-bold uppercase tracking-normal text-[#888888] sm:px-3 sm:text-[10px] sm:tracking-wider")}>
           <span className="truncate">{t.workouts?.setColumn || "Set"}</span>
           <span className="truncate text-center">{t.workouts?.lastColumn || "Last"}</span>
           <span className="truncate text-center">{weightColumnLabel(exercise, t)}</span>
           <span className="truncate text-center">{t.workouts?.repsColumn || "Reps"}</span>
+          {showRpe && <span className="truncate text-center">{t.workouts.rpeLabel}</span>}
+          {showRir && <span className="truncate text-center">{t.workouts.rirLabel}</span>}
           <span aria-hidden />
         </div>
       )}
@@ -867,6 +956,9 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
   const lastHistory = useLastSessionHistory(exercise.name, workoutDate, traineeId)
   const { t } = useT()
   const isComplete = completedCount === rowCount && rowCount > 0
+  // Only exercises whose plan asked for effort get the extra columns.
+  const showRpe = !!Number(exercise.track_rpe ?? exercise.trackRpe ?? 0)
+  const showRir = !!Number(exercise.track_rir ?? exercise.trackRir ?? 0)
   const progressColor = isComplete ? "#00ff88" : completedCount > 0 ? "#ffd700" : "#555555"
   const progressPercent = rowCount > 0 ? Math.round((completedCount / rowCount) * 100) : 0
 
@@ -889,6 +981,12 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
           <p className="mt-0.5 text-xs text-[#555555]">
             {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {exercise.reps} {t.traineeDetail?.reps || "reps"}
             {targetWeight != null && targetWeight > 0 && ` @ ${formatLoad(targetWeight, exercise.weight_unit ?? exercise.weightUnit, t.workouts.loadPlates)}`}
+            {showRpe && exercise.rpe != null && (
+              <span className="ml-1.5 font-bold" style={{ color: rpeColor(exercise.rpe) }}>RPE {exercise.rpe}</span>
+            )}
+            {showRir && exercise.rir != null && (
+              <span className="ml-1.5 font-bold" style={{ color: rirColor(exercise.rir) }}>RIR {exercise.rir}</span>
+            )}
           </p>
           <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
             <div className="h-full rounded-full transition-all" style={{ width: `${progressPercent}%`, backgroundColor: progressColor }} />
@@ -898,11 +996,13 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
 
       {/* Column headers */}
       {!isCardio && (
-        <div className={cn(SET_TABLE_GRID, "px-3 py-2 text-[9px] font-bold uppercase tracking-normal text-[#888888] sm:px-4 sm:text-[10px] sm:tracking-wider")}>
+        <div className={cn(setTableGrid(showRpe || showRir), "px-3 py-2 text-[9px] font-bold uppercase tracking-normal text-[#888888] sm:px-4 sm:text-[10px] sm:tracking-wider")}>
           <span className="truncate">{t.workouts?.setColumn || "Set"}</span>
           <span className="truncate text-center">{t.workouts?.lastColumn || "Last"}</span>
           <span className="truncate text-center">{weightColumnLabel(exercise, t)}</span>
           <span className="truncate text-center">{t.workouts?.repsColumn || "Reps"}</span>
+          {showRpe && <span className="truncate text-center">{t.workouts.rpeLabel}</span>}
+          {showRir && <span className="truncate text-center">{t.workouts.rirLabel}</span>}
           <span aria-hidden />
         </div>
       )}
@@ -1355,12 +1455,18 @@ interface BuilderExercise {
   notes: string
   isCardio?: boolean
   isSuperset?: boolean
+  /** Target effort of the exercise and whether the trainee must report it. */
+  rpe?: number | null
+  rir?: number | null
+  trackRpe?: boolean
+  trackRir?: boolean
 }
 
-function ExerciseRow({ ex, index, onChange, onRemove, onPickExercise, isActive, dragHandle, reorderArrows }: {
+function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExercise, isActive, dragHandle, reorderArrows }: {
   ex: BuilderExercise
   index: number
   onChange: (id: string, field: keyof BuilderExercise, value: string | number | boolean) => void
+  onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void
   onPickExercise: (id: string) => void
   isActive?: boolean
@@ -1443,6 +1549,17 @@ function ExerciseRow({ ex, index, onChange, onRemove, onPickExercise, isActive, 
         </>
       )}
 
+      {!ex.isCardio && (
+        <EffortFields
+          rpe={ex.rpe}
+          rir={ex.rir}
+          trackRpe={ex.trackRpe}
+          trackRir={ex.trackRir}
+          onChange={(patch) => onEffortChange(ex.id, patch)}
+          inputClassName="px-3 py-2 text-sm"
+        />
+      )}
+
       <label className="mt-2 block text-[10px] text-[#555555]">{t.workouts.coachNote}</label>
       <textarea
         value={ex.notes}
@@ -1471,12 +1588,18 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
   const dateLocale = useDateLocale()
 
   const addExercise = () =>
-    setExercises(prev => [...prev, { id: newExerciseRowId(), name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false, isSuperset: false }])
+    setExercises(prev => [...prev, {
+      id: newExerciseRowId(), name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "",
+      isCardio: false, isSuperset: false, trackRpe: false, trackRir: false, rpe: null, rir: null,
+    }])
 
   const updateExercise = (id: string, field: keyof BuilderExercise, value: string | number | boolean) =>
     setExercises(prev => prev.map((ex) => ex.id === id
       ? { ...ex, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
       : ex))
+
+  const updateEffort = (id: string, patch: EffortPatch) =>
+    setExercises(prev => prev.map((ex) => ex.id === id ? { ...ex, ...patch } : ex))
 
   const removeExercise = (id: string) =>
     setExercises(prev => prev.filter((ex) => ex.id !== id))
@@ -1489,7 +1612,14 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
     if (!pickerTargetId) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     setExercises(prev => prev.map(ex => ex.id === pickerTargetId
-      ? { ...ex, name: exName, isCardio, exerciseLibraryId: exerciseLibraryId ?? undefined }
+      ? {
+          ...ex,
+          name: exName,
+          isCardio,
+          exerciseLibraryId: exerciseLibraryId ?? undefined,
+          // A different movement means a different effort target.
+          ...(ex.name === exName ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
+        }
       : ex))
   }
 
@@ -1578,7 +1708,7 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
                             onToggle={() => updateExercise(ex.id, "isSuperset", !ex.isSuperset)} />
                         </div>
                       )}
-                      <ExerciseRow ex={ex} index={i} onChange={updateExercise} onRemove={removeExercise} onPickExercise={openPicker} isActive={pickerTargetId === ex.id}
+                      <ExerciseRow ex={ex} index={i} onChange={updateExercise} onEffortChange={updateEffort} onRemove={removeExercise} onPickExercise={openPicker} isActive={pickerTargetId === ex.id}
                         dragHandle={<DragHandle index={i} reorder={reorder} />}
                         reorderArrows={<ReorderArrows index={i} total={exercises.length} reorder={reorder} />} />
                     </div>
@@ -1731,8 +1861,12 @@ export function WorkoutsView() {
           restTime: i > 0 && ex.isSuperset ? -1 : 60,
           notes: serializeCoachNote(ex.notes, user),
           exerciseOrder: i,
-          track_rpe: 0,
-          track_rir: 0,
+          // Target effort is opt-in: the flag and its value travel together so
+          // the trainee's session table knows whether to ask for RPE/RIR.
+          track_rpe: ex.trackRpe ? 1 : 0,
+          track_rir: ex.trackRir ? 1 : 0,
+          rpe: ex.trackRpe ? ex.rpe ?? null : null,
+          rir: ex.trackRir ? ex.rir ?? null : null,
           is_cardio: ex.isCardio ? 1 : 0,
         })),
       }

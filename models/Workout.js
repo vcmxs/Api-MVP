@@ -454,6 +454,13 @@ class Workout {
 
                 let updated = null;
                 if (canUpdate) {
+                    // `COALESCE` used to make a target RPE/RIR impossible to clear:
+                    // once set, turning tracking off in the builder sent `null` and
+                    // the old value stayed. The two booleans say whether the payload
+                    // *carried* the key, which is what decides between "keep what is
+                    // stored" (a caller that never knew about effort) and "write null".
+                    const hasRpe = Object.prototype.hasOwnProperty.call(ex, 'rpe');
+                    const hasRir = Object.prototype.hasOwnProperty.call(ex, 'rir');
                     const result = await client.query(
                         `UPDATE exercises
             SET name = $1,
@@ -465,8 +472,8 @@ class Workout {
                 notes = $7,
                 exercise_order = $8,
                 is_cardio = $9,
-                rpe = COALESCE($10, rpe),
-                rir = COALESCE($11, rir),
+                rpe = CASE WHEN $19 THEN $10::numeric ELSE rpe END,
+                rir = CASE WHEN $20 THEN $11::numeric ELSE rir END,
                 target_distance = COALESCE($12, target_distance),
                 target_duration = COALESCE($13, target_duration),
                 track_rpe = COALESCE($14, track_rpe),
@@ -492,7 +499,9 @@ class Workout {
                             ex.trackRir ?? ex.track_rir ?? null,
                             libraryId,
                             keepId,
-                            planId
+                            planId,
+                            hasRpe,
+                            hasRir
                         ]
                     );
 

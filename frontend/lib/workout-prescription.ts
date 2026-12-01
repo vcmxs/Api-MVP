@@ -184,6 +184,12 @@ export function newDraftExercise(name: string, isCardio = false): DraftExercise 
     isCardio,
     isSuperset: false,
     logs: [],
+    // Effort tracking is opt-in per exercise and starts off, exactly like the
+    // API default (`track_rpe` / `track_rir` false, no target value).
+    rpe: null,
+    rir: null,
+    trackRpe: false,
+    trackRir: false,
   }
 }
 
@@ -286,6 +292,12 @@ export function buildPrescriptionPayload(
         ? -1
         : previousRest != null && previousRest > 0 ? previousRest : 60
 
+      // The target effort travels with its flag: turning tracking off must also
+      // clear the stored target, otherwise the trainee's table would keep asking
+      // for a number the coach already removed.
+      const trackRpe = row.trackRpe ?? before?.trackRpe ?? before?.track_rpe ?? 0
+      const trackRir = row.trackRir ?? before?.trackRir ?? before?.track_rir ?? 0
+
       return {
         id: row.exerciseId,
         exerciseLibraryId: row.exerciseLibraryId ?? null,
@@ -297,10 +309,10 @@ export function buildPrescriptionPayload(
         restTime,
         notes: untouchedNotes ?? serializeCoachNote(row.notes, user ?? undefined),
         exerciseOrder: index,
-        track_rpe: row.trackRpe ?? before?.trackRpe ?? before?.track_rpe ?? 0,
-        track_rir: row.trackRir ?? before?.trackRir ?? before?.track_rir ?? 0,
-        rpe: row.rpe ?? before?.rpe ?? null,
-        rir: row.rir ?? before?.rir ?? null,
+        track_rpe: trackRpe ? 1 : 0,
+        track_rir: trackRir ? 1 : 0,
+        rpe: trackRpe ? row.rpe ?? before?.rpe ?? null : null,
+        rir: trackRir ? row.rir ?? before?.rir ?? null : null,
         targetDistance: row.targetDistance ?? before?.targetDistance ?? before?.target_distance,
         targetDuration: row.targetDuration ?? before?.targetDuration ?? before?.target_duration,
         is_cardio: row.isCardio ? 1 : 0,

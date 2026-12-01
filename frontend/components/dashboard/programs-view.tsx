@@ -17,6 +17,7 @@ import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { isPaymentInactive } from "@/lib/trainee-payment"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
+import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { AssignWorkoutModal } from "./assign-workout-modal"
 import {
@@ -53,6 +54,11 @@ interface ProgramExercise {
   is_cardio?: boolean | number
   track_rpe?: boolean | number
   track_rir?: boolean | number
+  trackRpe?: boolean | number
+  trackRir?: boolean | number
+  /** Target effort of the exercise; copied into every assigned day. */
+  rpe?: number | null
+  rir?: number | null
   exerciseOrder?: number
   isCardio?: boolean
   weightIncrement?: number
@@ -338,7 +344,10 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
 
   const addCreateEx = () => {
     const id = newExerciseRowId()
-    setCreateExercises(p => [...p, { id, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false }])
+    setCreateExercises(p => [...p, {
+      id, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false,
+      trackRpe: false, trackRir: false, rpe: null, rir: null,
+    }])
     setExPickerTarget(id)
   }
 
@@ -346,6 +355,9 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
     setCreateExercises(p => p.map(e => e.id === id
       ? { ...e, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
       : e))
+
+  const updateCreateEffort = (id: string, patch: EffortPatch) =>
+    setCreateExercises(p => p.map(e => e.id === id ? { ...e, ...patch } : e))
 
   const removeCreateEx = (id: string) =>
     setCreateExercises(p => p.filter(e => e.id !== id))
@@ -357,7 +369,14 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
     if (!exPickerTarget) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     setCreateExercises(p => p.map(e => e.id === exPickerTarget
-      ? { ...e, name: n, isCardio, exerciseLibraryId: exerciseLibraryId ?? undefined }
+      ? {
+          ...e,
+          name: n,
+          isCardio,
+          exerciseLibraryId: exerciseLibraryId ?? undefined,
+          // A different movement means a different effort target.
+          ...(e.name === n ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
+        }
       : e))
   }
 
@@ -379,12 +398,7 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
           method: "POST",
           body: JSON.stringify({
             userId: user.id, name: createName.trim(), programId: programFolderId,
-            exercises: validEx.map((e, i) => ({
-              exerciseLibraryId: e.exerciseLibraryId ?? null,
-              name: e.name.trim(), sets: e.sets, reps: e.reps, targetWeight: e.weight,
-              weightUnit: e.weightUnit, restTime: i > 0 && e.isSuperset ? -1 : 60, notes: e.notes || "", exerciseOrder: i,
-              trackRpe: false, trackRir: false, isCardio: e.isCardio,
-            })),
+            exercises: validEx.map((e, i) => toTemplateExercise(e, i)),
           }),
         })
         const folderName = available.find(a => a.programId === programFolderId)?.programName ?? "Folder"
@@ -513,7 +527,7 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
                             </div>
                           )}
                           <BuilderRow ex={e} index={i}
-                            onChange={updateCreateEx} onRemove={removeCreateEx}
+                            onChange={updateCreateEx} onEffortChange={updateCreateEffort} onRemove={removeCreateEx}
                             onPick={id => setExPickerTarget(id)} userId={user?.id}
                             dragHandle={<DragHandle index={i} reorder={createReorder} />}
                             reorderArrows={<ReorderArrows index={i} total={createExercises.length} reorder={createReorder} />} />
@@ -559,6 +573,9 @@ interface BuilderEx {
   /** "kg" for bar load, "plates" for a machine plate stack (stored in `weight_unit`). */
   weightUnit: LoadUnit
   notes: string; isCardio: boolean; isSuperset?: boolean
+  /** Target effort of the exercise and whether the trainee must report it. */
+  rpe?: number | null; rir?: number | null
+  trackRpe?: boolean; trackRir?: boolean
 }
 
 const mapApiExToBuilderEx = (ex: any): BuilderEx => ({
@@ -572,6 +589,12 @@ const mapApiExToBuilderEx = (ex: any): BuilderEx => ({
   notes: ex.notes || "",
   isSuperset: ex.isSuperset || ex.restTime === -1 || ex.rest_time === -1 || false,
   isCardio: !!(ex.isCardio ?? ex.is_cardio ?? false),
+  // `template_exercises` answers camelCase (`trackRpe`) while the plan detail
+  // routes answer snake_case; both shapes are read here so an edit keeps them.
+  trackRpe: !!(ex.trackRpe ?? ex.track_rpe ?? 0),
+  trackRir: !!(ex.trackRir ?? ex.track_rir ?? 0),
+  rpe: ex.rpe ?? null,
+  rir: ex.rir ?? null,
 })
 
 const mapLocalWorkoutExercise = (exercise: any, index: number): BuilderEx => ({
@@ -585,11 +608,38 @@ const mapLocalWorkoutExercise = (exercise: any, index: number): BuilderEx => ({
   notes: exercise.notes || "",
   isCardio: Boolean(exercise.isCardio ?? exercise.is_cardio),
   isSuperset: Boolean(exercise.isSuperset) || exercise.restTime === -1 || exercise.rest_time === -1,
+  trackRpe: Boolean(exercise.trackRpe ?? exercise.track_rpe),
+  trackRir: Boolean(exercise.trackRir ?? exercise.track_rir),
+  rpe: exercise.rpe ?? null,
+  rir: exercise.rir ?? null,
 })
 
-function BuilderRow({ ex, index, onChange, onRemove, onPick, userId, dragHandle, reorderArrows }: {
+/**
+ * Rows of a builder draft → the `exercises` array of `POST/PUT /workout-templates`.
+ * Clicking either effort pill stores the flag and its target together, so the
+ * trainee's session table only asks for the number the coach actually set.
+ */
+const toTemplateExercise = (e: BuilderEx, index: number) => ({
+  exerciseLibraryId: e.exerciseLibraryId ?? null,
+  name: e.name.trim(),
+  sets: e.sets,
+  reps: e.reps,
+  targetWeight: e.weight,
+  weightUnit: e.weightUnit,
+  restTime: index > 0 && e.isSuperset ? -1 : 60,
+  notes: e.notes || "",
+  exerciseOrder: index,
+  trackRpe: !!e.trackRpe,
+  trackRir: !!e.trackRir,
+  rpe: e.trackRpe ? e.rpe ?? null : null,
+  rir: e.trackRir ? e.rir ?? null : null,
+  isCardio: e.isCardio,
+})
+
+function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, userId, dragHandle, reorderArrows }: {
   ex: BuilderEx; index: number
   onChange: (id: string, field: keyof BuilderEx, value: string | number) => void
+  onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void; onPick: (id: string) => void
   userId?: number
   dragHandle?: ReactNode
@@ -706,6 +756,15 @@ function BuilderRow({ ex, index, onChange, onRemove, onPick, userId, dragHandle,
           </>
         )}
       </div>
+      {!ex.isCardio && (
+        <EffortFields
+          rpe={ex.rpe}
+          rir={ex.rir}
+          trackRpe={ex.trackRpe}
+          trackRir={ex.trackRir}
+          onChange={(patch) => onEffortChange(ex.id, patch)}
+        />
+      )}
       <input type="text" value={ex.notes} onChange={e => onChange(ex.id, "notes", e.target.value)} placeholder={t.programs.notesOpt}
         className="mt-2 w-full rounded-lg border border-white/[0.06] bg-transparent px-2 py-1.5 text-[10px] text-[#888888] placeholder:text-[#333] focus:outline-none" />
     </div>
@@ -746,10 +805,19 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
     }
   }, [open, editWorkoutId, editWorkoutName, editWorkoutDesc, editWorkoutExercises])
 
-  const addEx = () => { const id = newExerciseRowId(); setExercises(p => [...p, { id, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false }]); setPickerTargetId(id) }
+  const addEx = () => {
+    const id = newExerciseRowId()
+    setExercises(p => [...p, {
+      id, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false,
+      trackRpe: false, trackRir: false, rpe: null, rir: null,
+    }])
+    setPickerTargetId(id)
+  }
   const updateEx = (id: string, field: keyof BuilderEx, value: string | number | boolean) => setExercises(p => p.map(e => e.id === id
     ? { ...e, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
     : e))
+  const updateEffort = (id: string, patch: EffortPatch) =>
+    setExercises(p => p.map(e => e.id === id ? { ...e, ...patch } : e))
   const removeEx = (id: string) => setExercises(p => p.filter(e => e.id !== id))
   const reorder = useExerciseReorder((from, to) => setExercises(p => moveItem(p, from, to)))
 
@@ -757,7 +825,14 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
     if (!pickerTargetId) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     setExercises(p => p.map(e => e.id === pickerTargetId
-      ? { ...e, name: n, isCardio, exerciseLibraryId: exerciseLibraryId ?? undefined }
+      ? {
+          ...e,
+          name: n,
+          isCardio,
+          exerciseLibraryId: exerciseLibraryId ?? undefined,
+          // A different movement means a different effort target.
+          ...(e.name === n ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
+        }
       : e))
   }
   const handlePickerDone = () => { setExercises(p => p.filter(e => e.name.trim())); setPickerTargetId(null) }
@@ -791,12 +866,7 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
           method,
           body: JSON.stringify({
             userId: user.id, name: name.trim(), description: description.trim() || undefined, programId,
-            exercises: savedExercises.map((e, i) => ({
-              exerciseLibraryId: e.exerciseLibraryId ?? null,
-              name: e.name, sets: e.sets, reps: e.reps, targetWeight: e.weight,
-              weightUnit: e.weightUnit, restTime: i > 0 && e.isSuperset ? -1 : 60, notes: e.notes || "", exerciseOrder: i,
-              trackRpe: false, trackRir: false, isCardio: e.isCardio,
-            })),
+            exercises: savedExercises.map((e, i) => toTemplateExercise(e, i)),
           }),
         })
       }
@@ -850,7 +920,7 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
                               onToggle={() => updateEx(e.id, "isSuperset", !e.isSuperset)} />
                           </div>
                         )}
-                        <BuilderRow ex={e} index={i} onChange={updateEx} onRemove={removeEx}
+                        <BuilderRow ex={e} index={i} onChange={updateEx} onEffortChange={updateEffort} onRemove={removeEx}
                           onPick={id => setPickerTargetId(id)}
                           dragHandle={<DragHandle index={i} reorder={reorder} />}
                           reorderArrows={<ReorderArrows index={i} total={exercises.length} reorder={reorder} />} />
@@ -1270,6 +1340,21 @@ const progressionCadence = (ex: { progressionWeeks?: number }) => {
   return PROGRESSION_CADENCES.includes(weeks as 1 | 2 | 4) ? weeks : 1
 }
 
+/**
+ * `EffortFields` patch → a plan-day row.
+ *
+ * The day rows keep the API's snake_case flags (`track_rpe`), so both spellings
+ * are written: the assignment payload reads `track_rpe`, the builder reads
+ * `trackRpe`, and they must not disagree.
+ */
+const withEffort = (ex: PlanDayExercise, patch: EffortPatch): PlanDayExercise => ({
+  ...ex,
+  ...(patch.trackRpe !== undefined ? { track_rpe: patch.trackRpe ? 1 : 0, trackRpe: patch.trackRpe } : {}),
+  ...(patch.trackRir !== undefined ? { track_rir: patch.trackRir ? 1 : 0, trackRir: patch.trackRir } : {}),
+  ...(patch.rpe !== undefined ? { rpe: patch.rpe } : {}),
+  ...(patch.rir !== undefined ? { rir: patch.rir } : {}),
+})
+
 function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee, lastLogs, historyLoading, pickerOpen, onPickerOpenChange, onAddExercise }: {
   open: boolean
   title: string
@@ -1301,6 +1386,10 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
     onChange(exercises.map((ex, i) => i === index ? { ...ex, weightUnit } : ex))
 
   const removeAt = (index: number) => onChange(exercises.filter((_, i) => i !== index))
+
+  /** Target effort of one day row: the coach can turn RPE/RIR on per exercise here. */
+  const updateEffort = (index: number, patch: EffortPatch) =>
+    onChange(exercises.map((ex, i) => i === index ? withEffort(ex, patch) : ex))
 
   // Index is part of the key on purpose: the numeric inputs are uncontrolled, so
   // remounting the row after a move keeps them in sync with the new position.
@@ -1419,6 +1508,16 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     )
                   })}
                 </div>
+                {!(ex.is_cardio || ex.isCardio) && (
+                  <EffortFields
+                    rpe={ex.rpe}
+                    rir={ex.rir}
+                    trackRpe={ex.track_rpe ?? ex.trackRpe}
+                    trackRir={ex.track_rir ?? ex.trackRir}
+                    onChange={patch => updateEffort(i, patch)}
+                    inputClassName="bg-[#161b22] focus:border-[#a78bfa]/50"
+                  />
+                )}
               </div>
             </div>
           ))}
@@ -1666,12 +1765,18 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
           // week 2, while a weekly one moves on every week as before.
           const steps = Math.floor(weekIndex / progressionCadence(ex));
           const targetWeight = Math.round((baseWeight + increment * steps) * 100) / 100;
+          // Effort tracking is part of the prescription: copying the flag and its
+          // target here is what makes the assigned days ask for RPE/RIR at all.
+          const tracksRpe = !!(ex.track_rpe ?? ex.trackRpe ?? 0);
+          const tracksRir = !!(ex.track_rir ?? ex.trackRir ?? 0);
 
           return {
             exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? null,
             name: ex.name, sets: ex.sets, reps: ex.reps, targetWeight,
             weightUnit: ex.weightUnit ?? ex.weight_unit ?? "kg", restTime: i > 0 ? (ex.restTime ?? ex.rest_time ?? 60) : 60, notes: ex.notes ?? "", exerciseOrder: i,
-            track_rpe: 0, track_rir: 0, is_cardio: (ex.is_cardio || ex.isCardio) ? 1 : 0,
+            track_rpe: tracksRpe ? 1 : 0, track_rir: tracksRir ? 1 : 0,
+            rpe: tracksRpe ? ex.rpe ?? null : null, rir: tracksRir ? ex.rir ?? null : null,
+            is_cardio: (ex.is_cardio || ex.isCardio) ? 1 : 0,
           };
         })
 
@@ -2060,7 +2165,15 @@ function FolderDetailView({ program, onBack, onWorkoutCountChange, onRenameFolde
       // The API stores a bi-serie row as `restTime: -1`; the assign modal reads
       // it back from here, so dropping it would rebuild the workout unpaired.
       restTime: ex.restTime ?? ex.rest_time,
-      is_cardio: (ex.is_cardio ?? ex.isCardio) ? 1 : 0, track_rpe: ex.track_rpe ? 1 : 0, track_rir: ex.track_rir ? 1 : 0,
+      is_cardio: (ex.is_cardio ?? ex.isCardio) ? 1 : 0,
+      // Effort: the modal's builder reads `trackRpe`/`track_rpe` and the target,
+      // so both spellings and the values travel through here.
+      track_rpe: (ex.track_rpe ?? ex.trackRpe) ? 1 : 0,
+      track_rir: (ex.track_rir ?? ex.trackRir) ? 1 : 0,
+      trackRpe: !!(ex.track_rpe ?? ex.trackRpe),
+      trackRir: !!(ex.track_rir ?? ex.trackRir),
+      rpe: ex.rpe ?? null,
+      rir: ex.rir ?? null,
     }))
   })
 

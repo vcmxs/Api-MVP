@@ -102,6 +102,10 @@ exports.createWorkoutPlan = async (req, res) => {
                 restTime: ex.rest_time,
                 notes: ex.notes,
                 order: ex.exercise_order,
+                rpe: ex.rpe,
+                rir: ex.rir,
+                trackRpe: ex.track_rpe,
+                trackRir: ex.track_rir,
                 isCardio: ex.is_cardio,
                 targetDistance: ex.target_distance,
                 targetDuration: ex.target_duration

@@ -6,6 +6,7 @@ import { Dumbbell, X, ChevronDown, ChevronLeft, ChevronRight, Loader2, Weight, U
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { formatLoad } from "@/lib/format"
+import { rirColor, rpeColor } from "@/lib/intensity"
 import { useLanguage, useT } from "@/lib/i18n"
 
 interface ProgressionPoint {
@@ -174,16 +175,33 @@ function AllLogsModal({
               const orm = log.oneRepMax ?? log.one_rep_max
               const setNumber = log.setNumber ?? log.set_number
               const unit = log.weightUnit ?? log.weight_unit
-              const meta = [
-                setNumber != null ? t.progressionView.setLabel.replace("{number}", String(setNumber)) : null,
-                log.rpe != null ? `RPE ${log.rpe}` : null,
-                log.rir != null ? `RIR ${log.rir}` : null,
-              ].filter(Boolean).join(" · ")
+              // Chips instead of one joined string, so the effort numbers wear the
+              // same scale as the session table (`lib/intensity`).
+              const metaChips = [
+                setNumber != null
+                  ? <span key="set">{t.progressionView.setLabel.replace("{number}", String(setNumber))}</span>
+                  : null,
+                log.rpe != null
+                  ? <span key="rpe" className="font-bold" style={{ color: rpeColor(log.rpe) }}>RPE {log.rpe}</span>
+                  : null,
+                log.rir != null
+                  ? <span key="rir" className="font-bold" style={{ color: rirColor(log.rir) }}>RIR {log.rir}</span>
+                  : null,
+              ].filter(Boolean)
               return (
                 <div key={i} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
                   <div className="min-w-0">
                     <p className="text-sm text-[#cccccc]">{date.toLocaleString(dateLocale)}</p>
-                    {meta && <p className="text-xs text-[#555555]">{meta}</p>}
+                    {metaChips.length > 0 && (
+                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-[#555555]">
+                        {metaChips.map((chip, index) => (
+                          <span key={index} className="flex items-center gap-1.5">
+                            {index > 0 && <span className="text-[#333333]">·</span>}
+                            {chip}
+                          </span>
+                        ))}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-medium text-white">

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
 import { cn } from "@/lib/utils"
 import { formatDecimal } from "@/lib/format"
 
@@ -19,6 +19,11 @@ export interface NumberFieldProps {
   max?: number
   placeholder?: string
   className?: string
+  /**
+   * Inline style for the input, used by the RPE/RIR fields to paint the committed
+   * value with its effort colour (a Tailwind class cannot carry a dynamic hex).
+   */
+  style?: CSSProperties
   disabled?: boolean
   id?: string
   "aria-label"?: string
@@ -49,6 +54,7 @@ export function NumberField({
   max,
   placeholder,
   className,
+  style,
   disabled,
   id,
   "aria-label": ariaLabel,
@@ -120,6 +126,7 @@ export function NumberField({
       autoComplete="off"
       value={draft}
       placeholder={placeholder}
+      style={style}
       disabled={disabled}
       aria-label={ariaLabel}
       onChange={(e) => handleChange(e.target.value)}
