@@ -8,6 +8,7 @@ import {
   LayoutList, CalendarDays, Zap, UserMinus, Pencil, Trash2,
 } from "lucide-react"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { AssignWorkoutModal } from "./assign-workout-modal"
 import { ManageSubscriptionModal } from "./manage-subscription-modal"
 import { apiFetch, getUserInfo } from "@/lib/api"
@@ -1000,46 +1001,67 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
         }}
       />
 
-      {/* Delete assigned workout confirmation */}
-      {deleteWorkoutTarget && (
-        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#ff4444]/30 bg-[#161b22]">
-            <div className="flex items-center gap-3 border-b border-white/[0.08] px-5 py-4">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#ff4444]/10">
-                <Trash2 className="h-5 w-5 text-[#ff4444]" />
-              </div>
-              <h3 className="text-lg font-bold text-white">{t.traineeDetail.deleteWorkoutTitle}</h3>
+      {/* Delete assigned workout confirmation.
+          This has to be a portalled Radix dialog, not a hand-rolled
+          `fixed inset-0` panel. The button lives inside the routine Sheet,
+          which is itself a modal layer: Radix sets `pointer-events: none` on
+          <body> and only re-enables the sheet's own node, so a plain overlay
+          rendered next to it (outside the sheet layer) is visible but receives
+          no clicks — it reads as a transparent dialog where "Eliminar" does
+          nothing. The portal gives the confirmation its own dismissable layer
+          and `overlayZIndex` keeps it above the sheet, with Escape/overlay
+          closing only this dialog. */}
+      <Dialog
+        open={deleteWorkoutTarget !== null}
+        onOpenChange={(open) => {
+          // Escape / overlay click is ignored while the DELETE is in flight so
+          // the panel cannot vanish mid-request (the buttons are disabled too).
+          if (!open && !deletingWorkout) {
+            setDeleteWorkoutTarget(null)
+            setDeleteWorkoutError("")
+          }
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          overlayZIndex={400}
+          className="w-full max-w-md gap-0 rounded-2xl border border-[#ff4444]/30 bg-[#161b22] p-0 sm:max-w-md"
+        >
+          <div className="flex items-center gap-3 border-b border-white/[0.08] px-5 py-4">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#ff4444]/10">
+              <Trash2 className="h-5 w-5 text-[#ff4444]" />
             </div>
-            <div className="space-y-4 p-5">
-              <p className="text-sm leading-relaxed text-[#888888]">
-                <span className="font-semibold text-white">{deleteWorkoutTarget.name}</span>
-                {" — "}
-                {t.traineeDetail.deleteWorkoutBody}
-              </p>
-              {deleteWorkoutError && <p role="alert" className="text-sm text-[#ff7777]">{deleteWorkoutError}</p>}
-              <div className="flex gap-3">
-                <button
-                  type="button"
-                  onClick={() => { setDeleteWorkoutTarget(null); setDeleteWorkoutError("") }}
-                  disabled={deletingWorkout}
-                  className="flex-1 rounded-xl border border-white/[0.15] py-2.5 font-medium text-white transition-colors hover:bg-[#1c2128] disabled:opacity-40"
-                >
-                  {t.common.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteWorkout}
-                  disabled={deletingWorkout}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#ff4444] py-2.5 font-medium text-white transition-colors hover:bg-[#e03030] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {deletingWorkout && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {t.traineeDetail.deleteWorkoutConfirm}
-                </button>
-              </div>
+            <DialogTitle className="text-lg font-bold text-white">{t.traineeDetail.deleteWorkoutTitle}</DialogTitle>
+          </div>
+          <div className="space-y-4 p-5">
+            <DialogDescription className="text-sm leading-relaxed text-[#888888]">
+              <span className="font-semibold text-white">{deleteWorkoutTarget?.name}</span>
+              {" — "}
+              {t.traineeDetail.deleteWorkoutBody}
+            </DialogDescription>
+            {deleteWorkoutError && <p role="alert" className="text-sm text-[#ff7777]">{deleteWorkoutError}</p>}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => { setDeleteWorkoutTarget(null); setDeleteWorkoutError("") }}
+                disabled={deletingWorkout}
+                className="flex-1 rounded-xl border border-white/[0.15] py-2.5 font-medium text-white transition-colors hover:bg-[#1c2128] disabled:opacity-40"
+              >
+                {t.common.cancel}
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteWorkout}
+                disabled={deletingWorkout}
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#ff4444] py-2.5 font-medium text-white transition-colors hover:bg-[#e03030] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {deletingWorkout && <Loader2 className="h-4 w-4 animate-spin" />}
+                {t.traineeDetail.deleteWorkoutConfirm}
+              </button>
             </div>
           </div>
-        </div>
-      )}
+        </DialogContent>
+      </Dialog>
 
       {/* Workout Detail Sheet */}
       <Sheet open={detailWorkout !== null} onOpenChange={(v) => { if (!v) { setDetailWorkout(null); setEditingWorkout(false) } }}>
