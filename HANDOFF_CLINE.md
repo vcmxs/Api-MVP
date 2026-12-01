@@ -989,3 +989,48 @@ ESLint 10 while the project has no `eslint.config.*`.
 `s4 → 3` + save ⇒ logs intact; delete an exercise that has logs ⇒ the confirm names it and only its sets
 disappear; an empty routine ⇒ the first exercise can be added; a `completed` plan ⇒ no edit affordance.
 
+
+## Notification bell panel on mobile (2026-11-30)
+
+**Reported.** On a phone, opening the bell in the dashboard header cut the panel off at the left edge:
+the list, the title and the "See all" footer were partially off-screen and unreachable.
+
+**Root cause.** The panel was a plain `absolute right-0 top-12` box inside the bell wrapper, sized
+`w-96 max-w-[calc(100vw-2rem)]`. Its right edge is 84 px away from the right edge of the screen
+(`px-8` = 32 px + `gap-3` = 12 px + the 40 px avatar) while the `max-w` only reserved 32 px, so the
+left edge landed 52 px outside the viewport (`vw − 84 − (vw − 32) = −52`) on **every** screen narrower
+than 468 px. Negative overflow is not scrollable in LTR, so the browser simply clipped it. The width
+clamp itself was fine — the compiled CSS does contain `max-width: calc(100vw - 2rem)`; Tailwind v4
+normalises the operators inside arbitrary `calc()` values. A second issue: the panel had no height
+cap, so a long list ran past the bottom of the screen with no way to reach the footer.
+
+**Fix (`frontend/app/dashboard/page.tsx`, bell panel only).** Below 640 px the panel is anchored to the
+viewport instead of to the bell:
+
+`fixed inset-x-4 top-24 z-50 max-h-[calc(100dvh-7rem)] overflow-y-auto …`
+
+`inset-x-4` gives 16 px gutters so it cannot clip, `top-24` (96 px) clears the `h-20` header, and
+`max-h-[calc(100dvh-7rem)]` + `overflow-y-auto` keep long lists inside the screen. From `sm` up the
+original dropdown is restored untouched (`sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-96
+sm:max-h-none sm:overflow-visible`), so desktop looks exactly as before. No magic offset was used on
+purpose: `right-[-4.25rem]` would have fixed it with one class but couples the panel to the header
+geometry (avatar + gap + padding). Nothing else changed — `bellOpen`, `toggleBell`, the read-marking
+call and the outside-click `mousedown` effect still work because the panel is still a child of
+`bellRef`, so `contains()` matches it even while it is `fixed`.
+
+**Known gap.** In landscape on a phone wider than 640 px the `sm` branch applies and the desktop
+dropdown can still overflow vertically. If it shows up in QA the addition is
+`sm:max-h-[calc(100dvh-6rem)] sm:overflow-y-auto`.
+
+**Validation run.** `cd frontend && node_modules\.bin\tsc.cmd --noEmit` clean and `npm run build`
+(Next 16.2.0, Turbopack) compiles and type-checks all 15 routes. ESLint is still unavailable in this
+repo (no config file, eslint v10 installed).
+
+**Pending browser QA.** DevTools responsive at 320 / 360 / 390 / 414 px: panel fully visible with
+16 px gutters, `document.documentElement.scrollWidth === window.innerWidth` (no sideways scroll), a
+long list scrolls inside the panel and the footer is reachable; clicking outside closes it, a row
+navigates and marks read, and *Ver todas* switches to the notifications tab. At ≥ 640 px confirm the
+dropdown is identical to before. Check the ES locale copy too.
+
+**Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
+
