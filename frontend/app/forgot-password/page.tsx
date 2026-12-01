@@ -157,7 +157,7 @@ export default function ForgotPasswordPage() {
                 {t("forgotPasswordPage.pinSentDesc")}
               </p>
               <Link
-                href="/reset-password"
+                href={`/reset-password?email=${encodeURIComponent(email.trim())}`}
                 style={{
                   background: "linear-gradient(135deg, #00C4FF 0%, #8B5CF6 100%)",
                   color: "#fff",

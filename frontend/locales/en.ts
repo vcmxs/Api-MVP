@@ -896,6 +896,8 @@ const en = {
   resetPasswordPage: {
     title: "Reset Password",
     subtitle: "Enter your PIN and new password",
+    emailLabel: "Email Address",
+    emailPlaceholder: "you@example.com",
     pinLabel: "6-digit PIN from your email",
     newPasswordLabel: "New Password",
     confirmPasswordLabel: "Confirm New Password",
@@ -906,6 +908,7 @@ const en = {
     success: "Password Reset!",
     successDesc: "Your password has been updated successfully.",
     backToLogin: "Back to Login",
+    errorEmail: "Please enter your email address.",
     errorPinComplete: "Please enter the complete 6-digit PIN.",
     errorPasswordRequired: "Please enter a new password.",
     errorPasswordMismatch: "Passwords do not match.",

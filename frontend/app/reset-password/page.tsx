@@ -12,6 +12,7 @@ export default function ResetPasswordPage() {
   const router = useRouter()
   
   const [pins, setPins] = useState(["", "", "", "", "", ""])
+  const [email, setEmail] = useState("")
   const [newPassword, setNewPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -20,6 +21,15 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState("")
   const [success, setSuccess] = useState(false)
   const inputs = useRef<(HTMLInputElement | null)[]>([])
+
+  // POST /auth/reset-password needs the account email, so /forgot-password hands
+  // it over as ?email=.... Read it from location instead of useSearchParams to
+  // avoid the <Suspense> requirement (same approach as lib/coach-invite.ts). The
+  // field stays editable so opening /reset-password directly still works.
+  useEffect(() => {
+    const fromQuery = new URLSearchParams(window.location.search).get("email")
+    if (fromQuery) setEmail(fromQuery.trim())
+  }, [])
 
   const handleChange = (index: number, value: string) => {
     if (!/^\d*$/.test(value)) return
@@ -47,6 +57,8 @@ export default function ResetPasswordPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const pin = pins.join("")
+    const cleanEmail = email.trim()
+    if (!cleanEmail) { setError(t("resetPasswordPage.errorEmail")); return }
     if (pin.length < 6) { setError(t("resetPasswordPage.errorPinComplete")); return }
     if (!newPassword) { setError(t("resetPasswordPage.errorPasswordRequired")); return }
     if (newPassword !== confirmPassword) { setError(t("resetPasswordPage.errorPasswordMismatch")); return }
@@ -58,7 +70,7 @@ export default function ResetPasswordPage() {
       const res = await fetch(`${API_URL}/auth/reset-password`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin, newPassword }),
+        body: JSON.stringify({ email: cleanEmail, pin, newPassword }),
       })
       if (!res.ok) {
         const data = await res.json()
@@ -226,6 +238,21 @@ export default function ResetPasswordPage() {
               )}
 
               <div>
+                <label style={labelStyle}>{t("resetPasswordPage.emailLabel")}</label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => { setEmail(e.target.value); setError("") }}
+                  required
+                  placeholder={t("resetPasswordPage.emailPlaceholder")}
+                  style={inputStyle}
+                  onFocus={onFocus}
+                  onBlur={onBlur}
+                  autoComplete="email"
+                />
+              </div>
+
+              <div>
                 <label style={{ ...labelStyle, textAlign: "center", marginBottom: "12px" }}>
                   {t("resetPasswordPage.pinLabel")}
                 </label>
@@ -265,7 +292,7 @@ export default function ResetPasswordPage() {
                   <input
                     type={showPassword ? "text" : "password"}
                     value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
+                    onChange={(e) => { setNewPassword(e.target.value); setError("") }}
                     required
                     placeholder={t("resetPasswordPage.passwordPlaceholder")}
                     style={{ ...inputStyle, paddingRight: "44px" }}
@@ -305,7 +332,7 @@ export default function ResetPasswordPage() {
                   <input
                     type={showConfirmPassword ? "text" : "password"}
                     value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    onChange={(e) => { setConfirmPassword(e.target.value); setError("") }}
                     required
                     placeholder={t("resetPasswordPage.confirmPlaceholder")}
                     style={{ ...inputStyle, paddingRight: "44px" }}

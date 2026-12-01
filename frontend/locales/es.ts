@@ -898,6 +898,8 @@ const es: TranslationKeys = {
   resetPasswordPage: {
     title: "Restablecer Contraseña",
     subtitle: "Ingresa tu PIN y nueva contraseña",
+    emailLabel: "Correo Electrónico",
+    emailPlaceholder: "tucorreo@ejemplo.com",
     pinLabel: "PIN de 6 dígitos de tu correo",
     newPasswordLabel: "Nueva Contraseña",
     confirmPasswordLabel: "Confirmar Nueva Contraseña",
@@ -908,6 +910,7 @@ const es: TranslationKeys = {
     success: "¡Contraseña Restablecida!",
     successDesc: "Tu contraseña ha sido actualizada con éxito.",
     backToLogin: "Volver al Inicio",
+    errorEmail: "Por favor ingresa tu correo electrónico.",
     errorPinComplete: "Por favor ingresa el PIN completo de 6 dígitos.",
     errorPasswordRequired: "Por favor ingresa una nueva contraseña.",
     errorPasswordMismatch: "Las contraseñas no coinciden.",
