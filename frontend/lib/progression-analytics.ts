@@ -128,6 +128,31 @@ export function epleyOneRepMax(weight: number, reps: number): number {
 }
 
 /**
+ * Reads a set date without moving it to another day.
+ *
+ * The payload's `date` is `exercise_logs.completed_at` when the set was logged
+ * (a full timestamp with a zone) and falls back to the plan's
+ * `scheduled_date`, which is a bare `YYYY-MM-DD`. `new Date("2026-12-03")` is
+ * parsed as *UTC* midnight, so anywhere west of Greenwich it lands on 2 Dec
+ * 20:00 and the set shows up under the wrong day, month and week — including
+ * the weekly diagnostic, which buckets by local week. A date-only value is
+ * therefore built as local midnight; timestamps keep the native parse.
+ */
+export function parseSetDate(value: string | Date): Date | null {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+
+  const raw = String(value).trim()
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (dateOnly) {
+    const [, year, month, day] = dateOnly
+    return new Date(Number(year), Number(month) - 1, Number(day))
+  }
+
+  const parsed = new Date(raw)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+/**
  * Normalizes heterogeneous API/mock rows into a sorted, typed collection.
  * `rpe` and `rir` are enforced to be integers (the UI never shows decimals).
  */
@@ -138,8 +163,8 @@ export function normalizeSets(rows: ProgressionSetRow[]): NormalizedSet[] {
     const rawDate = row.date || row.completed_at
     if (!rawDate) continue
 
-    const when = new Date(rawDate)
-    if (Number.isNaN(when.getTime())) continue
+    const when = parseSetDate(rawDate)
+    if (!when) continue
 
     const rawUnit = String(row.weightUnit ?? row.weight_unit ?? "kg")
     const plates = isPlateUnit(rawUnit)
