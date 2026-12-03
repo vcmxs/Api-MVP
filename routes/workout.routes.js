@@ -3,6 +3,7 @@ const express = require('express');
 const workoutController = require('../controllers/workout.controller');
 const { requireActiveSubscription, authenticateToken } = require('../middleware/auth');
 const { loadWorkoutPlan, requireSessionOwner } = require('../middleware/plan-access');
+const { requireUserAccess } = require('../middleware/user-access');
 
 const router = express.Router();
 
@@ -40,8 +41,13 @@ router.get('/:workoutPlanId/exercises/:exerciseId/logs', authenticateToken, load
 router.put('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), requireSessionOwner(), workoutController.updateExerciseLog);
 router.delete('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), requireSessionOwner(), workoutController.deleteExerciseLog);
 
-router.get('/users/:userId/progression', authenticateToken, workoutController.getProgression);
-router.get('/users/:userId/exercises', authenticateToken, workoutController.getUniqueExercises);
+// Per-user history. These are the only workout-plan routes that name a user
+// instead of a plan, so `loadWorkoutPlan` cannot vet them; `requireUserAccess`
+// applies the same rule (yourself, an admin, or the coach linked to that
+// trainee). Called with the signed-in user's own id by the trainee-side hooks
+// and with a trainee's id by the coach views.
+router.get('/users/:userId/progression', authenticateToken, requireUserAccess(), workoutController.getProgression);
+router.get('/users/:userId/exercises', authenticateToken, requireUserAccess(), workoutController.getUniqueExercises);
 
 module.exports = router;
 

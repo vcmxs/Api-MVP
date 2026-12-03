@@ -124,6 +124,7 @@ function loadWorkoutPlan({ blockCompleted = false } = {}) {
 module.exports = {
     loadWorkoutPlan,
     canAccessPlan,
+    isLinkedCoach,
     sessionOwnerId,
     isSessionOwner,
     requireSessionOwner
