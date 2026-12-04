@@ -170,10 +170,21 @@ export function toDraftExercise(ex: PrescriptionExercise, userId?: number | stri
   }
 }
 
-/** A brand-new row appended by "add exercise". */
-export function newDraftExercise(name: string, isCardio = false): DraftExercise {
+/**
+ * A brand-new row appended by "add exercise".
+ *
+ * `exerciseLibraryId` is the catalog row the name came from. It has to travel
+ * with the name: the API resolves a row by its catalog id first and only falls
+ * back to the name, so sending a stale id silently overwrites the name as well.
+ */
+export function newDraftExercise(
+  name: string,
+  isCardio = false,
+  exerciseLibraryId: number | null = null,
+): DraftExercise {
   return {
     rowId: draftRowId(),
+    exerciseLibraryId,
     name,
     sets: 3,
     reps: isCardio ? 20 : 10,

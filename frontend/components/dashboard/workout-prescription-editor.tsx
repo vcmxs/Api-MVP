@@ -115,7 +115,19 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
   const removeRow = (rowId: string) => setDraft((prev) => prev.filter((row) => row.rowId !== rowId))
 
   const toggleSuperset = (index: number) =>
-    setDraft((prev) => prev.map((row, i) => (i === index ? { ...row, isSuperset: !row.isSuperset } : row)))
+    setDraft((prev) =>
+      prev.map((row, i) => {
+        if (i !== index) return row
+        const isSuperset = !row.isSuperset
+        // Unlinking drops the persisted marker too: `isLinkedRow` reads
+        // `rest_time = -1` as "a row that hangs from the one above", so leaving
+        // it behind kept the ring and the group label painted until reload.
+        // 60 is what the payload sends for any rest that is not greater than 0,
+        // so the save is unchanged; only the row stops looking linked.
+        const restTime = !isSuperset && row.restTime === -1 ? 60 : row.restTime
+        return { ...row, isSuperset, restTime }
+      })
+    )
 
   const handlePicked = (picked: PickedExercise) => {
     if (picker?.mode === "change") {
@@ -123,9 +135,18 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
       // would leave the old exercise's logs hanging from a different exercise.
       patchRow(picker.rowId, {
         name: picked.name,
+        // The catalog id must move with the name: the API resolves the row by
+        // its catalog id before the name, so a leftover id would rewrite the
+        // name back to the previous exercise and the swap would silently drop.
+        exerciseLibraryId: picked.exerciseLibraryId ?? null,
         isCardio: picked.isCardio,
         exerciseId: undefined,
         logs: [],
+        // The cue written for the old movement must not ride along with the new
+        // one, and this editor has no note field to clear it by hand. The API
+        // writes whatever arrives (`notes = $7`), so an empty string wipes it.
+        notes: "",
+        notesTouched: true,
         // The old exercise's target effort means nothing for the new movement.
         rpe: null,
         rir: null,
@@ -133,7 +154,10 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
         trackRir: false,
       })
     } else {
-      setDraft((prev) => [...prev, newDraftExercise(picked.name, picked.isCardio)])
+      setDraft((prev) => [
+        ...prev,
+        newDraftExercise(picked.name, picked.isCardio, picked.exerciseLibraryId ?? null),
+      ])
     }
     setPicker(null)
   }

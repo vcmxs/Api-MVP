@@ -33,7 +33,41 @@ export interface NormalizedSet {
   isMass: boolean
 }
 
-export type RangeMode = "month" | "year"
+/** Chart granularity/preset selector: a month, a whole year or a free range. */
+export type RangeMode = "month" | "year" | "range"
+
+/**
+ * Bucket used for the chart points, derived from the length of the period: a
+ * trailing window of a few weeks reads better one point per day, a season one
+ * point per week, and anything past a year one point per month.
+ */
+export type ChartBucket = "day" | "week" | "month"
+
+export interface MonthPeriod {
+  kind: "month"
+  /** Any date of the month; factories normalize it to the first day. */
+  anchor: Date
+}
+
+export interface YearPeriod {
+  kind: "year"
+  year: number
+}
+
+export interface RangePeriod {
+  kind: "range"
+  /** Local midnight of the first selected day. Inclusive. */
+  start: Date
+  /** Local midnight of the last selected day. Inclusive. */
+  end: Date
+}
+
+/**
+ * Everything the chart needs to know about "what am I looking at". Bounds are
+ * derived once with `periodBounds()` and shared by the chart, the session
+ * counter and the empty state, so they can never disagree.
+ */
+export type ChartPeriod = MonthPeriod | YearPeriod | RangePeriod
 
 export interface ChartDatum {
   key: string
@@ -224,16 +258,172 @@ function dayKey(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
 }
 
-function pointKey(date: Date, mode: RangeMode): string {
-  return mode === "month" ? dayKey(date) : `${date.getFullYear()}-${date.getMonth()}`
+/**
+ * Local midnight of the given day. Every period boundary and every comparison
+ * is done with local days: the payload mixes full timestamps with bare
+ * `YYYY-MM-DD` values (see `parseSetDate`), so a period must never shift by a
+ * day depending on the machine's timezone.
+ */
+export function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+export function monthPeriod(anchor: Date): MonthPeriod {
+  return { kind: "month", anchor: new Date(anchor.getFullYear(), anchor.getMonth(), 1) }
+}
+
+export function yearPeriod(year: number): YearPeriod {
+  return { kind: "year", year }
+}
+
+/** Inclusive day range. The ends are swapped when they arrive reversed. */
+export function rangePeriod(start: Date, end: Date): RangePeriod {
+  const from = startOfLocalDay(start)
+  const to = startOfLocalDay(end)
+  return from.getTime() <= to.getTime()
+    ? { kind: "range", start: from, end: to }
+    : { kind: "range", start: to, end: from }
+}
+
+/** Trailing window of `days` days ending today (`today` included). */
+export function lastDaysPeriod(today: Date, days: number): RangePeriod {
+  const end = startOfLocalDay(today)
+  return { kind: "range", start: addDays(end, -(Math.max(days, 1) - 1)), end }
+}
+
+export function periodMode(period: ChartPeriod): RangeMode {
+  return period.kind
+}
+
+/** Half-open bounds used to filter sets: `start <= when < endExclusive`. */
+export function periodBounds(period: ChartPeriod): { start: Date; endExclusive: Date } {
+  if (period.kind === "month") {
+    const start = monthPeriod(period.anchor).anchor
+    return { start, endExclusive: new Date(start.getFullYear(), start.getMonth() + 1, 1) }
+  }
+  if (period.kind === "year") {
+    return { start: new Date(period.year, 0, 1), endExclusive: new Date(period.year + 1, 0, 1) }
+  }
+  return {
+    start: startOfLocalDay(period.start),
+    endExclusive: addDays(startOfLocalDay(period.end), 1),
+  }
+}
+
+/** Amount of calendar days covered, both ends included. */
+export function periodLengthDays(period: ChartPeriod): number {
+  const { start, endExclusive } = periodBounds(period)
+  // Rounded because a DST switch makes a local day 23 or 25 hours long.
+  return Math.max(1, Math.round((endExclusive.getTime() - start.getTime()) / 86_400_000))
+}
+
+export function containsDate(period: ChartPeriod, when: Date): boolean {
+  const { start, endExclusive } = periodBounds(period)
+  return when.getTime() >= start.getTime() && when.getTime() < endExclusive.getTime()
+}
+
+/**
+ * A date that identifies the period, used when switching granularity (e.g. the
+ * last month of the selected year). Clamped to `today` so jumping from a future
+ * month/year never lands ahead of the current day.
+ */
+export function periodReferenceDate(period: ChartPeriod, today?: Date): Date {
+  const { start, endExclusive } = periodBounds(period)
+  const reference = period.kind === "month" ? start : addDays(endExclusive, -1)
+  if (today && reference.getTime() > today.getTime()) return startOfLocalDay(today)
+  return reference
+}
+
+/** Moves the period one step back/forward. Ranges slide by their own length. */
+export function shiftPeriod(period: ChartPeriod, direction: -1 | 1): ChartPeriod {
+  if (period.kind === "month") {
+    return monthPeriod(
+      new Date(period.anchor.getFullYear(), period.anchor.getMonth() + direction, 1),
+    )
+  }
+  if (period.kind === "year") return yearPeriod(period.year + direction)
+
+  const days = periodLengthDays(period)
+  return rangePeriod(addDays(period.start, direction * days), addDays(period.end, direction * days))
+}
+
+/** True when the period already reaches today, i.e. "next" must be disabled. */
+export function isCurrentPeriod(period: ChartPeriod, today: Date): boolean {
+  const todayStart = startOfLocalDay(today)
+  if (period.kind === "month") {
+    const start = monthPeriod(period.anchor).anchor
+    return (
+      start.getFullYear() > todayStart.getFullYear() ||
+      (start.getFullYear() === todayStart.getFullYear() &&
+        start.getMonth() >= todayStart.getMonth())
+    )
+  }
+  if (period.kind === "year") return period.year >= todayStart.getFullYear()
+  return startOfLocalDay(period.end).getTime() >= todayStart.getTime()
+}
+
+export function formatPeriodLabel(period: ChartPeriod, dateLocale: string): string {
+  if (period.kind === "month") {
+    return monthPeriod(period.anchor).anchor.toLocaleDateString(dateLocale, {
+      month: "long",
+      year: "numeric",
+    })
+  }
+  if (period.kind === "year") return String(period.year)
+
+  const start = startOfLocalDay(period.start)
+  const end = startOfLocalDay(period.end)
+  const formatDay = (date: Date) =>
+    date.toLocaleDateString(dateLocale, { day: "numeric", month: "short" })
+  return `${formatDay(start)} – ${formatDay(end)} ${end.getFullYear()}`
+}
+
+/** Up to ~6 weeks one point per day, up to ~7 months one per week. */
+const DAY_BUCKET_MAX_DAYS = 45
+const WEEK_BUCKET_MAX_DAYS = 210
+
+export function bucketForPeriod(period: ChartPeriod): ChartBucket {
+  const days = periodLengthDays(period)
+  if (days <= DAY_BUCKET_MAX_DAYS) return "day"
+  if (days <= WEEK_BUCKET_MAX_DAYS) return "week"
+  return "month"
+}
+
+function bucketStart(date: Date, bucket: ChartBucket): Date {
+  if (bucket === "month") return new Date(date.getFullYear(), date.getMonth(), 1)
+  if (bucket === "week") return startOfWeek(date)
+  return startOfLocalDay(date)
+}
+
+function bucketKey(date: Date, bucket: ChartBucket): string {
+  const start = bucketStart(date, bucket)
+  if (bucket === "month") return `${start.getFullYear()}-${start.getMonth()}`
+  return dayKey(start)
+}
+
+function bucketLabel(
+  date: Date,
+  bucket: ChartBucket,
+  dateLocale: string,
+  withYear: boolean,
+): string {
+  const start = bucketStart(date, bucket)
+  if (bucket === "month") {
+    return start.toLocaleDateString(
+      dateLocale,
+      withYear ? { month: "short", year: "2-digit" } : { month: "short" },
+    )
+  }
+  // Day buckets are labelled with their own date, week ones with their Monday.
+  return `${start.getDate()}/${start.getMonth() + 1}`
 }
 
 function aggregateGroup(
   group: NormalizedSet[],
   massUnit: string,
-  mode: RangeMode,
-  yearAnchor: number,
+  bucket: ChartBucket,
   dateLocale: string,
+  withYear: boolean,
 ): ChartDatum {
   const when = group[0].when
   const mass = group.filter((set) => set.isMass && set.unit === massUnit)
@@ -268,16 +458,9 @@ function aggregateGroup(
 
   const volume = mass.reduce((sum, set) => sum + set.volume, 0)
 
-  const label =
-    mode === "month"
-      ? `${when.getDate()}/${when.getMonth() + 1}`
-      : new Date(yearAnchor, when.getMonth(), 1).toLocaleDateString(dateLocale, {
-          month: "short",
-        })
-
   return {
-    key: pointKey(when, mode),
-    label,
+    key: bucketKey(when, bucket),
+    label: bucketLabel(when, bucket, dateLocale, withYear),
     when,
     setCount: group.length,
     oneRm: orms.length > 0 ? Math.max(...orms) : null,
@@ -290,58 +473,44 @@ function aggregateGroup(
 }
 
 /**
- * Groups sets into one point per day (month mode) or per month (year mode).
- * Points without mass data fall back to `null` so the lines show a gap.
+ * Groups the sets inside `period` into one point per day, week or month
+ * (see `bucketForPeriod`). Points without mass data fall back to `null` so the
+ * lines show a gap instead of a fake zero.
  */
 export function buildChartData(
   sets: NormalizedSet[],
   options: {
-    mode: RangeMode
-    monthAnchor: Date
-    yearAnchor: number
+    period: ChartPeriod
     dateLocale: string
     massUnit: string
   },
 ): ChartDatum[] {
-  const { mode, monthAnchor, yearAnchor, dateLocale, massUnit } = options
+  const { period, dateLocale, massUnit } = options
+  const bucket = bucketForPeriod(period)
+  // A very long custom range can repeat "jan"/"dec"; then the year is added.
+  const withYear = bucket === "month" && periodLengthDays(period) > 366
 
   const groups = new Map<string, NormalizedSet[]>()
   for (const set of sets) {
-    const inPeriod =
-      mode === "month"
-        ? set.when.getFullYear() === monthAnchor.getFullYear() &&
-          set.when.getMonth() === monthAnchor.getMonth()
-        : set.when.getFullYear() === yearAnchor
+    if (!containsDate(period, set.when)) continue
 
-    if (!inPeriod) continue
-
-    const key = pointKey(set.when, mode)
-    const bucket = groups.get(key)
-    if (bucket) bucket.push(set)
+    const key = bucketKey(set.when, bucket)
+    const existing = groups.get(key)
+    if (existing) existing.push(set)
     else groups.set(key, [set])
   }
 
   return Array.from(groups.values())
-    .map((group) => aggregateGroup(group, massUnit, mode, yearAnchor, dateLocale))
+    .map((group) => aggregateGroup(group, massUnit, bucket, dateLocale, withYear))
     .sort((a, b) => a.when.getTime() - b.when.getTime())
 }
 
 /** Distinct training days inside the visible period. */
-export function countPeriodSessions(
-  sets: NormalizedSet[],
-  options: { mode: RangeMode; monthAnchor: Date; yearAnchor: number },
-): number {
-  const { mode, monthAnchor, yearAnchor } = options
+export function countPeriodSessions(sets: NormalizedSet[], period: ChartPeriod): number {
   const days = new Set<string>()
 
   for (const set of sets) {
-    const inPeriod =
-      mode === "month"
-        ? set.when.getFullYear() === monthAnchor.getFullYear() &&
-          set.when.getMonth() === monthAnchor.getMonth()
-        : set.when.getFullYear() === yearAnchor
-
-    if (inPeriod) days.add(dayKey(set.when))
+    if (containsDate(period, set.when)) days.add(dayKey(set.when))
   }
 
   return days.size

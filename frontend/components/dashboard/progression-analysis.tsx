@@ -29,15 +29,24 @@ import {
   countPeriodSessions,
   decorateLogs,
   formatClock,
+  isCurrentPeriod,
+  lastDaysPeriod,
+  monthPeriod,
   normalizeSets,
+  periodMode,
+  periodReferenceDate,
   pickMassUnit,
+  shiftPeriod,
+  yearPeriod,
   type ChartDatum,
+  type ChartPeriod,
   type DecoratedLog,
   type ProgressionSetRow,
   type RangeMode,
   type WeeklyState,
   type WeeklySummary,
 } from "@/lib/progression-analytics"
+import { PeriodLabelTrigger } from "./progression-period-picker"
 
 type MetricKey = "oneRm" | "maxWeight" | "volume" | "effort"
 
@@ -64,7 +73,10 @@ export interface ProgressionAnalysisProps {
   rows: ProgressionSetRow[]
   /** Reference date for the weekly comparison. Defaults to today. */
   today?: Date
-  /** Initial chart granularity. */
+  /**
+   * Chart period the panel opens with. Defaults to the trailing 30 days so a
+   * coach landing on the 1st does not stare at a single-point chart.
+   */
   initialRangeMode?: RangeMode
 }
 
@@ -507,7 +519,7 @@ export function ProgressionAnalysis({
   exerciseName,
   rows,
   today,
-  initialRangeMode = "month",
+  initialRangeMode = "range",
 }: ProgressionAnalysisProps) {
   const { t } = useT()
   const { language } = useLanguage()
@@ -527,15 +539,13 @@ export function ProgressionAnalysis({
     return sets[sets.length - 1] ?? null
   }, [sets])
 
-  const [rangeMode, setRangeMode] = useState<RangeMode>(initialRangeMode)
-  const [monthAnchor, setMonthAnchor] = useState<Date>(() =>
-    latestMassSet
-      ? new Date(latestMassSet.when.getFullYear(), latestMassSet.when.getMonth(), 1)
-      : new Date(),
-  )
-  const [yearAnchor, setYearAnchor] = useState<number>(() =>
-    latestMassSet ? latestMassSet.when.getFullYear() : new Date().getFullYear(),
-  )
+  const [period, setPeriod] = useState<ChartPeriod>(() => {
+    if (initialRangeMode === "range") return lastDaysPeriod(todayDate, 30)
+    if (initialRangeMode === "year") {
+      return yearPeriod(latestMassSet ? latestMassSet.when.getFullYear() : todayDate.getFullYear())
+    }
+    return monthPeriod(latestMassSet ? latestMassSet.when : todayDate)
+  })
   const anchored = useRef(latestMassSet !== null)
 
   const [metrics, setMetrics] = useState<Record<MetricKey, boolean>>(DEFAULT_METRICS)
@@ -547,26 +557,19 @@ export function ProgressionAnalysis({
   useEffect(() => {
     if (anchored.current || !latestMassSet) return
     anchored.current = true
-    setMonthAnchor(new Date(latestMassSet.when.getFullYear(), latestMassSet.when.getMonth(), 1))
-    setYearAnchor(latestMassSet.when.getFullYear())
+    setPeriod((current) => {
+      if (current.kind === "month") return monthPeriod(latestMassSet.when)
+      if (current.kind === "year") return yearPeriod(latestMassSet.when.getFullYear())
+      return current
+    })
   }, [latestMassSet])
 
   const chartData = useMemo(
-    () =>
-      buildChartData(sets, {
-        mode: rangeMode,
-        monthAnchor,
-        yearAnchor,
-        dateLocale,
-        massUnit,
-      }),
-    [sets, rangeMode, monthAnchor, yearAnchor, dateLocale, massUnit],
+    () => buildChartData(sets, { period, dateLocale, massUnit }),
+    [sets, period, dateLocale, massUnit],
   )
 
-  const periodSessions = useMemo(
-    () => countPeriodSessions(sets, { mode: rangeMode, monthAnchor, yearAnchor }),
-    [sets, rangeMode, monthAnchor, yearAnchor],
-  )
+  const periodSessions = useMemo(() => countPeriodSessions(sets, period), [sets, period])
 
   const weekly = useMemo(
     () => buildWeeklySummary(sets, todayDate, massUnit),
@@ -575,33 +578,40 @@ export function ProgressionAnalysis({
 
   const logs = useMemo(() => decorateLogs(sets), [sets])
 
-  const periodLabel =
-    rangeMode === "month"
-      ? monthAnchor.toLocaleDateString(dateLocale, { month: "long", year: "numeric" })
-      : String(yearAnchor)
+  const mode = periodMode(period)
+  const atCurrentPeriod = isCurrentPeriod(period, todayDate)
 
-  const atCurrentPeriod =
-    rangeMode === "month"
-      ? monthAnchor.getFullYear() > todayDate.getFullYear() ||
-        (monthAnchor.getFullYear() === todayDate.getFullYear() &&
-          monthAnchor.getMonth() >= todayDate.getMonth())
-      : yearAnchor >= todayDate.getFullYear()
+  // Presets are plain trailing windows, so they always end today.
+  const last30 = useMemo(() => lastDaysPeriod(todayDate, 30), [todayDate])
+  const last90 = useMemo(() => lastDaysPeriod(todayDate, 90), [todayDate])
 
-  const shiftPeriod = (direction: -1 | 1) => {
+  /** Oldest year worth browsing in the year picker. */
+  const oldestYear = useMemo(() => {
+    const first = sets[0]
+    return first ? first.when.getFullYear() : todayDate.getFullYear() - 5
+  }, [sets, todayDate])
+
+  const isPresetActive = (preset: ChartPeriod) =>
+    period.kind === "range" &&
+    preset.kind === "range" &&
+    period.start.getTime() === preset.start.getTime() &&
+    period.end.getTime() === preset.end.getTime()
+
+  const changePeriod = (next: ChartPeriod) => {
     setPinned(null)
-    if (rangeMode === "month") {
-      setMonthAnchor((current) => new Date(current.getFullYear(), current.getMonth() + direction, 1))
-    } else {
-      setYearAnchor((current) => current + direction)
-    }
+    setPeriod(next)
   }
 
-  const switchRangeMode = (mode: RangeMode) => {
+  const switchMode = (nextMode: RangeMode) => {
+    if (nextMode === mode) return
     setPinned(null)
-    setRangeMode(mode)
+    if (nextMode === "range") {
+      setPeriod(lastDaysPeriod(todayDate, 30))
+      return
+    }
     // Keep the user on the same point in time when the granularity changes.
-    if (mode === "year") setYearAnchor(monthAnchor.getFullYear())
-    else setMonthAnchor(new Date(yearAnchor, monthAnchor.getMonth(), 1))
+    const reference = periodReferenceDate(period, todayDate)
+    setPeriod(nextMode === "month" ? monthPeriod(reference) : yearPeriod(reference.getFullYear()))
   }
 
   const toggleMetric = (key: MetricKey) =>
@@ -656,32 +666,36 @@ export function ProgressionAnalysis({
           </div>
           <div className="flex items-center gap-2">
             <div className="flex gap-0.5 rounded-lg bg-white/[0.04] p-0.5">
-              {(["month", "year"] as const).map((mode) => (
+              {(["month", "year", "range"] as const).map((option) => (
                 <button
-                  key={mode}
-                  onClick={() => switchRangeMode(mode)}
-                  aria-pressed={rangeMode === mode}
+                  key={option}
+                  onClick={() => switchMode(option)}
+                  aria-pressed={mode === option}
                   className={cn(
                     "rounded-md px-2.5 py-1 text-xs font-semibold transition-all",
-                    rangeMode === mode
+                    mode === option
                       ? "bg-[#00ffff]/15 text-[#00ffff]"
                       : "text-[#888888] hover:text-white",
                   )}
                 >
-                  {mode === "month" ? pv.rangeMonth : pv.rangeYear}
+                  {option === "month"
+                    ? pv.rangeMonth
+                    : option === "year"
+                      ? pv.rangeYear
+                      : pv.rangeCustom}
                 </button>
               ))}
             </div>
             <div className="flex items-center gap-0.5">
               <button
-                onClick={() => shiftPeriod(-1)}
+                onClick={() => changePeriod(shiftPeriod(period, -1))}
                 aria-label={pv.prevPeriod}
                 className="rounded-md p-1 text-[#555555] transition-colors hover:text-white"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <button
-                onClick={() => shiftPeriod(1)}
+                onClick={() => changePeriod(shiftPeriod(period, 1))}
                 disabled={atCurrentPeriod}
                 aria-label={pv.nextPeriod}
                 className="rounded-md p-1 text-[#555555] transition-colors hover:text-white disabled:opacity-30"
@@ -692,15 +706,42 @@ export function ProgressionAnalysis({
           </div>
         </div>
 
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#555555]">
-            {periodLabel}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <PeriodLabelTrigger
+              period={period}
+              today={todayDate}
+              dateLocale={dateLocale}
+              minYear={oldestYear}
+              onChange={changePeriod}
+            />
             {periodSessions > 0 && (
-              <span className="ml-2 font-medium normal-case tracking-normal text-[#444444]">
+              <span className="text-[11px] font-medium text-[#444444]">
                 {pv.periodSessions.replace("{count}", String(periodSessions))}
               </span>
             )}
-          </p>
+            <div className="flex items-center gap-1">
+              {[
+                { preset: last30, label: pv.rangeLast30 },
+                { preset: last90, label: pv.rangeLast90 },
+              ].map(({ preset, label }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => changePeriod(preset)}
+                  aria-pressed={isPresetActive(preset)}
+                  className={cn(
+                    "rounded-full border px-2 py-[3px] text-[10px] font-bold uppercase tracking-wide transition-colors",
+                    isPresetActive(preset)
+                      ? "border-[#00ffff]/40 bg-[#00ffff]/10 text-[#00ffff]"
+                      : "border-white/[0.08] text-[#777777] hover:border-white/[0.16] hover:text-white",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div
             role="group"
             aria-label={pv.analysisTitle.replace("{exercise}", exerciseName)}
@@ -737,7 +778,18 @@ export function ProgressionAnalysis({
         </div>
 
         {chartData.length === 0 ? (
-          <p className="py-12 text-center text-sm italic text-[#555555]">{pv.noDataInPeriod}</p>
+          <div className="py-12 text-center">
+            <p className="text-sm italic text-[#555555]">{pv.noDataInPeriod}</p>
+            {!isPresetActive(last30) && (
+              <button
+                type="button"
+                onClick={() => changePeriod(last30)}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#00ffff]/30 px-3 py-1.5 text-xs font-semibold text-[#00ffff] transition-colors hover:bg-[#00ffff]/10"
+              >
+                {pv.jumpToLast30}
+              </button>
+            )}
+          </div>
         ) : (
           <>
             <ResponsiveContainer width="100%" height={240}>
