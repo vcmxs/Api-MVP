@@ -50,12 +50,12 @@ export default function AdminDashboard() {
   }
 
   const titles: Record<string, { title: string; subtitle: string }> = {
-    overview: { title: "Admin Overview", subtitle: "High-level metrics and platform health" },
-    users: { title: "User Management", subtitle: "Manage users, coaches, trainees, and subscriptions" },
-    finance: { title: "Financials", subtitle: "Revenue metrics and growth" },
-    referrals: { title: "Referrals & Payouts", subtitle: "Manage referral commissions" },
-    "release-notes": { title: "Release Notes", subtitle: "Publish what's new for coaches and trainees" },
-    audit: { title: "Audit Logs", subtitle: "System activity and modifications" },
+    overview: { title: "Resumen general", subtitle: "Métricas principales y estado de la plataforma" },
+    users: { title: "Gestión de usuarios", subtitle: "Administra usuarios, entrenadores, alumnos y suscripciones" },
+    finance: { title: "Finanzas", subtitle: "Métricas de ingresos y crecimiento" },
+    referrals: { title: "Referidos y pagos", subtitle: "Administra las comisiones por referidos" },
+    "release-notes": { title: "Novedades", subtitle: "Publica lo nuevo para entrenadores y alumnos" },
+    audit: { title: "Registro de auditoría", subtitle: "Actividad del sistema y modificaciones" },
   }
 
   const header = titles[activeTab] ?? titles.overview

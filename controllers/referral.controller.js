@@ -208,6 +208,7 @@ exports.updateEarningStatus = async (req, res) => {
  * Mark all pending earnings for a user as paid (Admin only)
  */
 exports.markAllUserEarningsPaid = async (req, res) => {
+    const client = await pool.connect();
     try {
         if (req.user.role !== 'admin') {
             return res.status(403).json({ error: 'Access denied' });
@@ -215,19 +216,37 @@ exports.markAllUserEarningsPaid = async (req, res) => {
 
         const { userId } = req.params;
 
-        const result = await pool.query(
-            "UPDATE referral_earnings SET status = 'paid' WHERE referrer_id = $1 AND status = 'pending' RETURNING id",
+        await client.query('BEGIN');
+
+        const result = await client.query(
+            "UPDATE referral_earnings SET status = 'paid' WHERE referrer_id = $1 AND status = 'pending' RETURNING id, amount",
             [userId]
         );
 
         if (result.rows.length === 0) {
+            await client.query('ROLLBACK');
             return res.json({ message: 'No pending earnings found for this user', count: 0 });
         }
 
-        res.json({ message: 'Success', count: result.rows.length });
+        // Keep the payout ledger consistent: a paid commission batch must also
+        // create a `payouts` row, exactly like admin.payReferral does.
+        const total = result.rows.reduce((sum, row) => sum + parseFloat(row.amount), 0);
+        const roundedTotal = Math.round((total + Number.EPSILON) * 100) / 100;
+
+        await client.query(
+            'INSERT INTO payouts (coach_id, amount, status, created_at) VALUES ($1, $2, $3, NOW())',
+            [userId, roundedTotal, 'paid']
+        );
+
+        await client.query('COMMIT');
+
+        res.json({ message: 'Success', count: result.rows.length, total: roundedTotal });
     } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (rollbackErr) { /* connection may be gone */ }
         console.error('Error marking user earnings paid:', err);
         res.status(500).json({ error: 'Internal server error' });
+    } finally {
+        client.release();
     }
 };
 /**

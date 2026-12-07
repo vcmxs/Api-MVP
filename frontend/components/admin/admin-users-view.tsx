@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { apiFetch, API_URL } from "@/lib/api"
 import { Loader2, Search, Eye, Lock, Unlock, Trash2, ShieldAlert, ArrowLeft, Crown } from "lucide-react"
 import { format } from "date-fns"
+import { es } from "date-fns/locale"
 import { cn } from "@/lib/utils"
 
 interface ApiUser {
@@ -34,6 +35,39 @@ const planColors: Record<string, { bg: string; color: string }> = {
   bronze: { bg: "rgba(205,127,50,0.15)", color: "#cd7f32" },
   silver: { bg: "rgba(192,192,192,0.15)", color: "#c0c0c0" },
   gold: { bg: "rgba(255,215,0,0.15)", color: "#ffd700" },
+}
+
+const tierLabels: Record<string, string> = {
+  starter: "Inicial",
+  bronze: "Bronce",
+  silver: "Plata",
+  gold: "Oro",
+}
+
+function tierLabel(tier?: string) {
+  if (!tier) return "Inicial"
+  return tierLabels[tier.toLowerCase()] ?? tier
+}
+
+const roleLabels: Record<string, string> = {
+  coach: "Entrenador",
+  trainee: "Alumno",
+  admin: "Admin",
+}
+
+function roleLabel(role?: string) {
+  if (!role) return "—"
+  return roleLabels[role.toLowerCase()] ?? role
+}
+
+const statusLabels: Record<string, string> = {
+  active: "Activo",
+  blocked: "Bloqueado",
+}
+
+function statusLabel(status?: string) {
+  if (!status) return "—"
+  return statusLabels[status.toLowerCase()] ?? status
 }
 
 export function AdminUsersView() {
@@ -77,7 +111,7 @@ export function AdminUsersView() {
       setNewPlan(data.user.subscriptionTier?.toLowerCase() || "starter")
       setIsComped((data.user as any).isComped ?? false)
     } catch (err: any) {
-      alert(err.message || "Failed to load user details")
+      alert(err.message || "No se pudieron cargar los detalles del usuario")
       setSelectedUser(null)
     } finally {
       setDetailsLoading(false)
@@ -86,8 +120,8 @@ export function AdminUsersView() {
 
   const handleBlockToggle = async (userId: number, currentStatus: string) => {
     const newStatus = currentStatus === "blocked" ? "active" : "blocked"
-    const action = currentStatus === "blocked" ? "Unblock" : "Block"
-    if (!window.confirm(`Are you sure you want to ${action} this user?`)) return
+    const action = currentStatus === "blocked" ? "desbloquear" : "bloquear"
+    if (!window.confirm(`¿Seguro que quieres ${action} a este usuario?`)) return
 
     setActionLoading(true)
     try {
@@ -100,14 +134,14 @@ export function AdminUsersView() {
         setDetails({ ...details, status: newStatus })
       }
     } catch (err: any) {
-      alert(err.message || `Failed to ${action.toLowerCase()} user`)
+      alert(err.message || `No se pudo ${action} al usuario`)
     } finally {
       setActionLoading(false)
     }
   }
 
   const handleDeleteUser = async (userId: number) => {
-    if (!window.confirm("WARNING: Are you sure you want to completely DELETE this user? This cannot be undone!")) return
+    if (!window.confirm("ADVERTENCIA: ¿Seguro que quieres ELIMINAR por completo a este usuario? ¡Esta acción no se puede deshacer!")) return
 
     setActionLoading(true)
     try {
@@ -118,7 +152,7 @@ export function AdminUsersView() {
         setDetails(null)
       }
     } catch (err: any) {
-      alert(err.message || "Failed to delete user")
+      alert(err.message || "No se pudo eliminar al usuario")
     } finally {
       setActionLoading(false)
     }
@@ -132,12 +166,12 @@ export function AdminUsersView() {
         method: "PATCH",
         body: JSON.stringify({ tier: newPlan, status: "active", isComped }),
       })
-      alert(isComped ? "Comped subscription granted (no revenue logged)." : "Subscription updated and payment logged!")
+      alert(isComped ? "Suscripción de cortesía otorgada (no se registró ingreso)." : "¡Suscripción actualizada y pago registrado!")
       setEditingPlan(false)
       handleViewDetails(selectedUser)
       fetchUsers()
     } catch (err: any) {
-      alert(err.message || "Failed to update plan")
+      alert(err.message || "No se pudo actualizar el plan")
     } finally {
       setActionLoading(false)
     }
@@ -168,8 +202,8 @@ export function AdminUsersView() {
             <ArrowLeft className="h-5 w-5" />
           </button>
           <div>
-            <h2 className="text-2xl font-bold text-white">User Details</h2>
-            <p className="text-sm text-[#888888]">Manage account information and subscriptions</p>
+            <h2 className="text-2xl font-bold text-white">Detalles del usuario</h2>
+            <p className="text-sm text-[#888888]">Administra la información de la cuenta y las suscripciones</p>
           </div>
         </div>
 
@@ -193,13 +227,13 @@ export function AdminUsersView() {
                 <p className="text-sm text-[#888888]">{details.email}</p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <span className="rounded-full bg-[#00ffff]/10 px-3 py-1 text-xs font-bold uppercase text-[#00ffff]">
-                    {details.role}
+                    {roleLabel(details.role)}
                   </span>
                   <span className={cn(
                     "rounded-full px-3 py-1 text-xs font-bold uppercase",
                     details.status === "active" ? "bg-[#00ff88]/10 text-[#00ff88]" : "bg-[#ff4444]/10 text-[#ff4444]"
                   )}>
-                    {details.status}
+                    {statusLabel(details.status)}
                   </span>
                 </div>
               </div>
@@ -207,7 +241,7 @@ export function AdminUsersView() {
               {/* Danger Zone */}
               <div className="rounded-2xl border border-[#ff4444]/20 bg-[#ff4444]/5 p-6">
                 <h4 className="mb-4 flex items-center gap-2 font-bold text-[#ff4444]">
-                  <ShieldAlert className="h-5 w-5" /> Danger Zone
+                  <ShieldAlert className="h-5 w-5" /> Zona de peligro
                 </h4>
                 <div className="space-y-3">
                   <button
@@ -216,7 +250,7 @@ export function AdminUsersView() {
                     className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#ff4444]/30 bg-transparent px-4 py-2 text-sm font-bold text-[#ff4444] transition-colors hover:bg-[#ff4444]/10 disabled:opacity-50"
                   >
                     {details.status === "blocked" ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-                    {details.status === "blocked" ? "Unblock User" : "Block User"}
+                    {details.status === "blocked" ? "Desbloquear usuario" : "Bloquear usuario"}
                   </button>
                   <button
                     onClick={() => handleDeleteUser(details.id)}
@@ -224,7 +258,7 @@ export function AdminUsersView() {
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#ff4444] px-4 py-2 text-sm font-bold text-black transition-colors hover:bg-[#ff4444]/90 disabled:opacity-50"
                   >
                     <Trash2 className="h-4 w-4" />
-                    Delete Account
+                    Eliminar cuenta
                   </button>
                 </div>
               </div>
@@ -233,32 +267,32 @@ export function AdminUsersView() {
             {/* Right Column: Details & Plan */}
             <div className="space-y-6 lg:col-span-2">
               <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-6">
-                <h4 className="mb-4 text-lg font-bold text-white">Personal Information</h4>
+                <h4 className="mb-4 text-lg font-bold text-white">Información personal</h4>
                 <div className="grid gap-y-4 sm:grid-cols-2">
                   <div>
-                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Age</p>
+                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Edad</p>
                     <p className="font-medium text-white">{details.age || "—"}</p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Sex</p>
+                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Sexo</p>
                     <p className="font-medium text-white capitalize">{details.sex || "—"}</p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Phone</p>
+                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Teléfono</p>
                     <p className="font-medium text-white">{details.phone || "—"}</p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Gym</p>
+                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Gimnasio</p>
                     <p className="font-medium text-white">{details.gym || "—"}</p>
                   </div>
                   <div>
-                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Joined</p>
-                    <p className="font-medium text-white">{format(new Date(details.createdAt), "MMM d, yyyy")}</p>
+                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider">Se unió</p>
+                    <p className="font-medium text-white">{format(new Date(details.createdAt), "d MMM yyyy", { locale: es })}</p>
                   </div>
                 </div>
                 {details.notes && (
                   <div className="mt-4 rounded-xl bg-[#0a0a0f] p-4">
-                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider mb-2">Notes</p>
+                    <p className="text-xs font-medium text-[#555555] uppercase tracking-wider mb-2">Notas</p>
                     <p className="text-sm text-white">{details.notes}</p>
                   </div>
                 )}
@@ -270,21 +304,21 @@ export function AdminUsersView() {
                   <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-6">
                     <div className="mb-4 flex items-center justify-between">
                       <h4 className="flex items-center gap-2 text-lg font-bold text-white">
-                        <Crown className="h-5 w-5 text-[#ffd700]" /> Subscription
+                        <Crown className="h-5 w-5 text-[#ffd700]" /> Suscripción
                       </h4>
                       {!editingPlan ? (
                         <button
                           onClick={() => setEditingPlan(true)}
                           className="text-sm font-medium text-[#00ffff] hover:underline"
                         >
-                          Edit Plan
+                          Editar plan
                         </button>
                       ) : (
                         <button
                           onClick={() => setEditingPlan(false)}
                           className="text-sm font-medium text-[#888888] hover:text-white"
                         >
-                          Cancel Edit
+                          Cancelar edición
                         </button>
                       )}
                     </div>
@@ -298,17 +332,17 @@ export function AdminUsersView() {
                               onChange={(e) => setNewPlan(e.target.value)}
                               className="flex-1 rounded-xl border border-white/[0.08] bg-[#0a0a0f] px-4 py-2 text-white focus:border-[#00ffff]/50 focus:outline-none"
                             >
-                              <option value="starter">STARTER</option>
-                              <option value="bronze">BRONZE</option>
-                              <option value="silver">SILVER</option>
-                              <option value="gold">GOLD</option>
+                              <option value="starter">INICIAL</option>
+                              <option value="bronze">BRONCE</option>
+                              <option value="silver">PLATA</option>
+                              <option value="gold">ORO</option>
                             </select>
                             <button
                               onClick={handleUpdatePlan}
                               disabled={actionLoading}
                               className="rounded-xl bg-[#00ff88] px-4 py-2 font-bold text-black transition-colors hover:bg-[#00e57a] disabled:opacity-50"
                             >
-                              {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : "Save"}
+                              {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : "Guardar"}
                             </button>
                           </div>
                           {/* Comped Toggle */}
@@ -320,8 +354,8 @@ export function AdminUsersView() {
                               className="h-4 w-4 accent-[#ffd700]"
                             />
                             <div>
-                              <p className="text-sm font-bold text-[#ffd700]">Comped Subscription</p>
-                              <p className="text-xs text-[#888888]">No payment or referral commission will be recorded</p>
+                              <p className="text-sm font-bold text-[#ffd700]">Suscripción de cortesía</p>
+                              <p className="text-xs text-[#888888]">No se registrará ningún pago ni comisión por referido</p>
                             </div>
                           </label>
                         </div>
@@ -334,10 +368,10 @@ export function AdminUsersView() {
                               color: planColors[details.subscriptionTier?.toLowerCase() || "starter"]?.color,
                             }}
                           >
-                            {details.subscriptionTier || "Starter"}
+                            {tierLabel(details.subscriptionTier)}
                           </span>
                           <span className="text-sm text-[#888888]">
-                            Activated: {details.subscriptionStartDate ? format(new Date(details.subscriptionStartDate), "MMM d, yyyy") : "N/A"}
+                            Activado: {details.subscriptionStartDate ? format(new Date(details.subscriptionStartDate), "d MMM yyyy", { locale: es }) : "N/D"}
                           </span>
                         </div>
                       )}
@@ -345,7 +379,7 @@ export function AdminUsersView() {
                   </div>
 
                   <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-6">
-                    <h4 className="mb-4 text-lg font-bold text-white">Assigned Trainees ({details.traineeCount || 0})</h4>
+                    <h4 className="mb-4 text-lg font-bold text-white">Alumnos asignados ({details.traineeCount || 0})</h4>
                     <div className="space-y-2">
                       {details.trainees && details.trainees.length > 0 ? (
                         details.trainees.map(tr => (
@@ -355,7 +389,7 @@ export function AdminUsersView() {
                           </div>
                         ))
                       ) : (
-                        <p className="text-center text-sm text-[#555555] py-4">No trainees assigned</p>
+                        <p className="text-center text-sm text-[#555555] py-4">Sin alumnos asignados</p>
                       )}
                     </div>
                   </div>
@@ -365,7 +399,7 @@ export function AdminUsersView() {
               {/* Trainee Specific: Coach */}
               {details.role.toLowerCase() === "trainee" && details.assignedCoach && (
                 <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-6">
-                  <h4 className="mb-4 text-lg font-bold text-white">Assigned Coach</h4>
+                  <h4 className="mb-4 text-lg font-bold text-white">Entrenador asignado</h4>
                   <div className="flex items-center justify-between rounded-xl bg-[#0a0a0f] px-4 py-3">
                     <span className="font-medium text-white">{details.assignedCoach.name}</span>
                     <span className="text-sm text-[#888888]">{details.assignedCoach.email}</span>
@@ -383,12 +417,12 @@ export function AdminUsersView() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h2 className="text-xl font-bold text-white">All Users ({users.length})</h2>
+        <h2 className="text-xl font-bold text-white">Todos los usuarios ({users.length})</h2>
         <div className="relative w-64">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#555555]" />
           <input
             type="text"
-            placeholder="Search users..."
+            placeholder="Buscar usuarios..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full rounded-xl border border-white/[0.08] bg-[#161b22] py-2 pl-9 pr-4 text-sm text-white placeholder:text-[#555555] focus:border-[#00ffff]/50 focus:outline-none"
@@ -402,19 +436,19 @@ export function AdminUsersView() {
             <thead>
               <tr className="border-b border-white/[0.08] bg-[#0a0a0f]">
                 <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">ID</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">User</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Role</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Status</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Usuario</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Rol</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Estado</th>
                 <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Plan</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Created</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs text-right">Actions</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Creado</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05]">
               {filteredUsers.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-[#555555]">
-                    No users found matching "{search}"
+                    No se encontraron usuarios que coincidan con "{search}"
                   </td>
                 </tr>
               ) : (
@@ -427,13 +461,13 @@ export function AdminUsersView() {
                     </td>
                     <td className="px-6 py-4">
                       <span className="rounded bg-white/5 px-2 py-1 text-xs font-bold uppercase text-[#aaa]">
-                        {user.role}
+                        {roleLabel(user.role)}
                       </span>
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-1.5">
                         <div className={cn("h-2 w-2 rounded-full", user.status === "active" ? "bg-[#00ff88]" : "bg-[#ff4444]")} />
-                        <span className="text-sm capitalize text-[#aaa]">{user.status}</span>
+                        <span className="text-sm capitalize text-[#aaa]">{statusLabel(user.status)}</span>
                       </div>
                     </td>
                     <td className="px-6 py-4">
@@ -445,21 +479,21 @@ export function AdminUsersView() {
                             color: planColors[user.subscriptionTier?.toLowerCase() || "starter"]?.color,
                           }}
                         >
-                          {user.subscriptionTier || "Starter"}
+                          {tierLabel(user.subscriptionTier)}
                         </span>
                       ) : (
                         <span className="text-[#555555]">—</span>
                       )}
                     </td>
                     <td className="px-6 py-4 text-[#888888]">
-                      {format(new Date(user.createdAt), "MMM d, yyyy")}
+                      {format(new Date(user.createdAt), "d MMM yyyy", { locale: es })}
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <button
                           onClick={() => handleViewDetails(user.id)}
                           className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#00ffff]/10 text-[#00ffff] transition-colors hover:bg-[#00ffff]/20"
-                          title="View Details"
+                          title="Ver detalles"
                         >
                           <Eye className="h-4 w-4" />
                         </button>
@@ -467,7 +501,7 @@ export function AdminUsersView() {
                           onClick={() => handleBlockToggle(user.id, user.status)}
                           disabled={actionLoading}
                           className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.08] text-[#888888] transition-colors hover:bg-white/[0.05] hover:text-white disabled:opacity-50"
-                          title={user.status === "blocked" ? "Unblock" : "Block"}
+                          title={user.status === "blocked" ? "Desbloquear" : "Bloquear"}
                         >
                           {user.status === "blocked" ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
                         </button>
@@ -475,7 +509,7 @@ export function AdminUsersView() {
                           onClick={() => handleDeleteUser(user.id)}
                           disabled={actionLoading}
                           className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#ff4444]/10 text-[#ff4444] transition-colors hover:bg-[#ff4444]/20 disabled:opacity-50"
-                          title="Delete User"
+                          title="Eliminar usuario"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

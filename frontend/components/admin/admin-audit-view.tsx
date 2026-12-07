@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { apiFetch } from "@/lib/api"
 import { Loader2, Search, Activity, ShieldAlert, UserCog, DollarSign, Database } from "lucide-react"
 import { format } from "date-fns"
+import { es } from "date-fns/locale"
 import { cn } from "@/lib/utils"
 
 interface AuditLog {
@@ -79,8 +80,8 @@ export function AdminAuditView() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-white">System Audit Logs</h2>
-          <p className="text-sm text-[#888888]">Track all administrative and critical system actions</p>
+          <h2 className="text-2xl font-bold text-white">Registro de auditoría del sistema</h2>
+          <p className="text-sm text-[#888888]">Sigue todas las acciones administrativas y críticas del sistema</p>
         </div>
       </div>
 
@@ -90,25 +91,25 @@ export function AdminAuditView() {
             onClick={() => setFilterType("all")}
             className={cn("rounded-xl px-4 py-2 text-sm font-medium transition-colors", filterType === "all" ? "bg-white text-black" : "bg-[#161b22] text-[#888888] hover:text-white")}
           >
-            All Logs
+            Todos
           </button>
           <button
             onClick={() => setFilterType("security")}
             className={cn("rounded-xl px-4 py-2 text-sm font-medium transition-colors flex items-center gap-2", filterType === "security" ? "bg-[#ff4444] text-black" : "bg-[#161b22] text-[#888888] hover:text-[#ff4444]")}
           >
-            <ShieldAlert className="h-4 w-4" /> Security
+            <ShieldAlert className="h-4 w-4" /> Seguridad
           </button>
           <button
             onClick={() => setFilterType("user_management")}
             className={cn("rounded-xl px-4 py-2 text-sm font-medium transition-colors flex items-center gap-2", filterType === "user_management" ? "bg-[#00ffff] text-black" : "bg-[#161b22] text-[#888888] hover:text-[#00ffff]")}
           >
-            <UserCog className="h-4 w-4" /> Management
+            <UserCog className="h-4 w-4" /> Gestión
           </button>
           <button
             onClick={() => setFilterType("financial")}
             className={cn("rounded-xl px-4 py-2 text-sm font-medium transition-colors flex items-center gap-2", filterType === "financial" ? "bg-[#ffd700] text-black" : "bg-[#161b22] text-[#888888] hover:text-[#ffd700]")}
           >
-            <DollarSign className="h-4 w-4" /> Financial
+            <DollarSign className="h-4 w-4" /> Financiero
           </button>
         </div>
 
@@ -116,7 +117,7 @@ export function AdminAuditView() {
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#555555]" />
           <input
             type="text"
-            placeholder="Search logs..."
+            placeholder="Buscar registros..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full rounded-xl border border-white/[0.08] bg-[#161b22] py-2 pl-9 pr-4 text-sm text-white placeholder:text-[#555555] focus:border-[#00ffff]/50 focus:outline-none"
@@ -129,25 +130,25 @@ export function AdminAuditView() {
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-white/[0.08] bg-[#0a0a0f]">
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Timestamp</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Fecha y hora</th>
                 <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Admin</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Action</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Details</th>
-                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs text-right">IP Address</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Acción</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs">Detalles</th>
+                <th className="px-6 py-4 font-bold text-[#888888] uppercase tracking-wider text-xs text-right">Dirección IP</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.05]">
               {filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-6 py-12 text-center text-[#555555]">
-                    No audit logs found matching your filters.
+                    No se encontraron registros de auditoría con tus filtros.
                   </td>
                 </tr>
               ) : (
                 filteredLogs.map((log) => (
                   <tr key={log.id} className="transition-colors hover:bg-white/[0.02]">
                     <td className="px-6 py-4 text-[#888888] whitespace-nowrap">
-                      {format(new Date(log.createdAt), "MMM d, yyyy HH:mm:ss")}
+                      {format(new Date(log.createdAt), "d MMM yyyy HH:mm:ss", { locale: es })}
                     </td>
                     <td className="px-6 py-4">
                       <div className="font-medium text-white">{log.adminName}</div>

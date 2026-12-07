@@ -97,6 +97,82 @@ const createTables = async () => {
     // and default to FALSE for new rows (data normalisation lives in migration 017).
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE`);
 
+    // Referral programme + subscription bookkeeping columns. These were added to
+    // the live database out of band; keeping them here means a fresh bootstrap
+    // matches production (see migrations/018_referral_and_discounted_payments.sql).
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code VARCHAR(20)`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by INTEGER REFERENCES users(id) ON DELETE SET NULL`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_discount_used BOOLEAN DEFAULT FALSE`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_comped BOOLEAN DEFAULT FALSE`);
+    await client.query(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code
+        ON users(referral_code)
+        WHERE referral_code IS NOT NULL
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_users_referred_by ON users(referred_by)`);
+
+    // Payments ledger (migration 005) + first-month discount breakdown (018)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS payments (
+        id SERIAL PRIMARY KEY,
+        coach_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        amount DECIMAL(10, 2) NOT NULL,
+        tier VARCHAR(50) NOT NULL,
+        status VARCHAR(50) DEFAULT 'succeeded',
+        stripe_invoice_id VARCHAR(255),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await client.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS original_amount DECIMAL(10, 2)`);
+    await client.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS discount_amount DECIMAL(10, 2) DEFAULT 0`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_payments_coach_created ON payments(coach_id, created_at DESC)`);
+
+    // Payouts ledger (migration 005)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS payouts (
+        id SERIAL PRIMARY KEY,
+        coach_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        amount DECIMAL(10, 2) NOT NULL,
+        status VARCHAR(50) DEFAULT 'paid',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_payouts_coach_created ON payouts(coach_id, created_at DESC)`);
+
+    // Referral earnings (migration 018)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS referral_earnings (
+        id SERIAL PRIMARY KEY,
+        referrer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        referred_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        amount DECIMAL(10, 2) NOT NULL DEFAULT 0,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_referral_earnings_referrer ON referral_earnings(referrer_id)`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_referral_earnings_referred ON referral_earnings(referred_user_id)`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_referral_earnings_status ON referral_earnings(status)`);
+
+    // Audit logs (migration 007) — required by admin audit endpoints
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id SERIAL PRIMARY KEY,
+        admin_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        admin_name VARCHAR(255) NOT NULL DEFAULT 'System',
+        admin_email VARCHAR(255) NOT NULL DEFAULT 'system@dupla.com',
+        action_type VARCHAR(50) NOT NULL CHECK (action_type IN ('security', 'user_management', 'financial', 'system')),
+        action_name VARCHAR(255) NOT NULL,
+        details TEXT,
+        target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        ip_address VARCHAR(64),
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC)`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_audit_logs_action_type ON audit_logs(action_type)`);
+
     // Coach-Trainee relationship table
     await client.query(`
       CREATE TABLE IF NOT EXISTS coach_trainee (

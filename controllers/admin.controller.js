@@ -2,6 +2,14 @@
 const pool = require('../config/database');
 const { SUBSCRIPTION_TIERS, isValidTier, getTierInfo } = require('../config/subscriptionTiers');
 
+// Money helper: keep ledger values at 2 decimals (e.g. 24.00, 4.80, 2.40)
+const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+// Referral commission rate applied on top of the (possibly discounted) price
+const REFERRAL_COMMISSION_RATE = 0.10;
+// First-month discount for referred coaches (20% off the base tier price)
+const FIRST_MONTH_DISCOUNT_RATE = 0.20;
+
 // Utility: write an audit log entry — looks up admin name from DB since JWT only has id/email/role
 async function logAudit({ adminId, actionType, actionName, details, targetUserId, ipAddress }) {
     try {
@@ -87,10 +95,10 @@ exports.updateUserRole = async (req, res) => {
 
         const updatedUser = result.rows[0];
         await logAudit({
-            adminId: req.user?.id, adminName: req.user?.name, adminEmail: req.user?.email,
+            adminId: req.user?.id,
             actionType: 'user_management',
-            actionName: isComped ? 'Comped Subscription' : 'Subscription Updated',
-            details: `${isComped ? '[COMPED] ' : ''}Set ${updatedUser.name} (ID ${updatedUser.id}) to ${tier || updatedUser.subscription_tier} / ${status || updatedUser.subscription_status}`,
+            actionName: 'User Role Changed',
+            details: `Changed role of ${updatedUser.name} (ID ${updatedUser.id}) to ${role}`,
             targetUserId: updatedUser.id,
             ipAddress: req.ip
         });
@@ -102,12 +110,21 @@ exports.updateUserRole = async (req, res) => {
 };
 
 /**
- * Update user subscription status (Admin only)
- */
-/**
  * Update user subscription status and tier (Admin only)
+ *
+ * Money/referral rules (atomic + idempotent):
+ *  - A NEW 30-day period (date reset + ledger entry) only starts when a coach is
+ *    actually (re)activated: not currently on a valid active period, dates are
+ *    missing, or the current period already expired. Re-saving an already-active
+ *    subscription never resets dates nor logs a second payment/commission, so a
+ *    double-click cannot duplicate rows.
+ *  - First month for a referred coach: 20% off the base price. The ledger stores
+ *    the discounted `amount`, plus `original_amount` and `discount_amount`.
+ *  - Referrer commission is 10% of the amount actually charged (discounted price).
+ *  - Everything runs in one transaction with the user row locked (FOR UPDATE).
  */
 exports.updateSubscription = async (req, res) => {
+    const client = await pool.connect();
     try {
         const { status, tier, isComped } = req.body;
 
@@ -125,56 +142,67 @@ exports.updateSubscription = async (req, res) => {
             });
         }
 
-        // Check if user is a coach
-        const userCheck = await pool.query(
-            'SELECT role, subscription_status, subscription_start_date, referred_by, referral_discount_used, subscription_tier, is_comped FROM users WHERE id = $1',
+        await client.query('BEGIN');
+
+        // Lock the row so concurrent saves serialize instead of racing.
+        const userCheck = await client.query(
+            `SELECT role, subscription_status, subscription_start_date, subscription_end_date,
+                    referred_by, referral_discount_used, subscription_tier, is_comped
+               FROM users WHERE id = $1 FOR UPDATE`,
             [req.params.userId]
         );
 
         if (userCheck.rows.length === 0) {
+            await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Not Found', message: 'User not found' });
         }
 
         const currentUser = userCheck.rows[0];
 
         if (currentUser.role !== 'coach') {
+            await client.query('ROLLBACK');
             return res.status(400).json({
                 error: 'Bad Request',
                 message: 'Subscription can only be changed for coaches'
             });
         }
 
+        const newStatus = status ? status.toLowerCase() : null;
+        const currentStatus = currentUser.subscription_status;
+        const hasDates = !!currentUser.subscription_start_date;
+        const endDate = currentUser.subscription_end_date ? new Date(currentUser.subscription_end_date) : null;
+        const periodExpired = !endDate || endDate.getTime() <= Date.now();
+
+        // Does this request begin a fresh billing period? Only then do we reset
+        // the 30-day window and write to the payment/referral ledger.
+        const tierChanged = !!tier && tier.toLowerCase() !== (currentUser.subscription_tier || '').toLowerCase();
+
+        let startsNewPeriod = false;
+        if (newStatus === 'active') {
+            startsNewPeriod = currentStatus !== 'active' || !hasDates || periodExpired || tierChanged;
+        } else if (!newStatus && currentStatus === 'active') {
+            if (!hasDates || periodExpired) {
+                startsNewPeriod = true; // self-heal a broken active subscription
+            } else if (tier && tier.toLowerCase() !== (currentUser.subscription_tier || '').toLowerCase()) {
+                // A real plan change starts a fresh period. Re-saving the *same*
+                // plan afterwards leaves the tier unchanged, so a double-click
+                // never logs a second payment.
+                startsNewPeriod = true;
+            }
+        }
+
         // Build dynamic query
         let query = 'UPDATE users SET updated_at = NOW()';
         const values = [];
         let valueIndex = 1;
-        let shouldUpdateDates = false;
-
-        // Determine if logic suggests we should update dates
-        const newStatus = status ? status.toLowerCase() : null;
-        const currentStatus = currentUser.subscription_status;
-        const hasDates = !!currentUser.subscription_start_date;
-
-        // Logic: Update dates if:
-        // 1. Status is being set to 'active' explicitly
-        // 2. Status is NOT changing, but is already 'active', AND dates are missing (self-healing)
-        // 3. Tier is being changed (subscription renewal/upgrade)
-        if (newStatus === 'active') {
-            shouldUpdateDates = true;
-        } else if (!newStatus && currentStatus === 'active' && !hasDates) {
-            shouldUpdateDates = true;
-        } else if (tier) {
-            // If tier is being changed, update dates (subscription renewal/upgrade)
-            shouldUpdateDates = true;
-        }
 
         if (status) {
             query += `, subscription_status = $${valueIndex}`;
-            values.push(status.toLowerCase()); // Ensure lowercase
+            values.push(newStatus); // Ensure lowercase
             valueIndex++;
         }
 
-        if (shouldUpdateDates) {
+        if (startsNewPeriod) {
             query += `, subscription_start_date = NOW(), subscription_end_date = NOW() + INTERVAL '30 days'`;
         }
 
@@ -193,42 +221,44 @@ exports.updateSubscription = async (req, res) => {
         query += ` WHERE id = $${valueIndex} RETURNING id, name, email, role, subscription_status, subscription_tier, subscription_start_date, subscription_end_date, is_comped`;
         values.push(req.params.userId);
 
-        const result = await pool.query(query, values);
+        const result = await client.query(query, values);
 
-        // --- PAYMENT LEDGER + REFERRAL COMMISSION LOGIC ---
-        // Only fires if a real subscription change happened (dates updated)
-        if (shouldUpdateDates && (newStatus === 'active' || currentStatus === 'active')) {
+        // --- PAYMENT LEDGER + REFERRAL COMMISSION (only for a genuine new period) ---
+        if (startsNewPeriod && (newStatus === 'active' || currentStatus === 'active')) {
             const finalComped = isComped !== undefined ? isComped : currentUser.is_comped;
             const finalTier = tier || currentUser.subscription_tier || 'starter';
             const tierInfo = getTierInfo(finalTier);
             const basePrice = tierInfo?.price || 0;
 
-            // 1. Log the payment in the payments ledger (only if this is a REAL payment, not comped)
-            if (!finalComped && basePrice > 0) {
-                await pool.query(
-                    'INSERT INTO payments (coach_id, amount, tier, status, created_at) VALUES ($1, $2, $3, $4, NOW())',
-                    [req.params.userId, basePrice, finalTier, 'succeeded']
-                );
-                console.log(`[Payments] Logged $${basePrice} payment for coach ${req.params.userId} (${finalTier})`);
-            }
-
-            // 2. Referral commission logic (skip entirely for comped subs)
-            if (!finalComped) {
+            if (finalComped) {
+                console.log(`[Comped] Skipping payment + referral for comped coach ${req.params.userId}`);
+            } else if (basePrice > 0) {
                 const referrerId = currentUser.referred_by;
-                if (referrerId && basePrice > 0) {
-                    let effectivePrice = basePrice;
-                    const isFirstDiscount = !currentUser.referral_discount_used;
+                const isFirstDiscount = !!referrerId && !currentUser.referral_discount_used;
+                const effectivePrice = isFirstDiscount
+                    ? round2(basePrice * (1 - FIRST_MONTH_DISCOUNT_RATE))
+                    : round2(basePrice);
+                const discountAmount = round2(basePrice - effectivePrice);
 
-                    if (isFirstDiscount) {
-                        effectivePrice = basePrice * 0.80; // First month: coach got 20% off
-                        await pool.query('UPDATE users SET referral_discount_used = TRUE WHERE id = $1', [req.params.userId]);
-                        console.log(`[Referral] Marked discount used for user ${req.params.userId}`);
-                    }
+                // 1. Ledger records what was actually charged (+ discount breakdown)
+                await client.query(
+                    `INSERT INTO payments (coach_id, amount, original_amount, discount_amount, tier, status, created_at)
+                     VALUES ($1, $2, $3, $4, $5, 'succeeded', NOW())`,
+                    [req.params.userId, effectivePrice, round2(basePrice), discountAmount, finalTier]
+                );
+                console.log(`[Payments] Logged $${effectivePrice} payment for coach ${req.params.userId} (${finalTier}${isFirstDiscount ? `, -$${discountAmount} first-month discount` : ''})`);
 
-                    const commissionAmount = effectivePrice * 0.10; // 10% commission
+                // 2. Consume the first-month discount exactly once
+                if (isFirstDiscount) {
+                    await client.query('UPDATE users SET referral_discount_used = TRUE WHERE id = $1', [req.params.userId]);
+                    console.log(`[Referral] Marked discount used for user ${req.params.userId}`);
+                }
 
+                // 3. Referrer earns 10% of the discounted price actually paid
+                if (referrerId) {
+                    const commissionAmount = round2(effectivePrice * REFERRAL_COMMISSION_RATE);
                     if (commissionAmount > 0) {
-                        await pool.query(
+                        await client.query(
                             `INSERT INTO referral_earnings (referrer_id, referred_user_id, amount, status, created_at)
                              VALUES ($1, $2, $3, 'pending', NOW())`,
                             [referrerId, req.params.userId, commissionAmount]
@@ -236,16 +266,18 @@ exports.updateSubscription = async (req, res) => {
                         console.log(`[Referral] Commission of $${commissionAmount} recorded for referrer ${referrerId}`);
                     }
                 }
-            } else {
-                console.log(`[Comped] Skipping payment + referral for comped coach ${req.params.userId}`);
             }
         }
         // --------------------------------
 
+        await client.query('COMMIT');
         res.json({ user: result.rows[0] });
     } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (rollbackErr) { /* connection may be gone */ }
         console.error('Update subscription error:', err);
         res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    } finally {
+        client.release();
     }
 };
 
@@ -427,25 +459,46 @@ exports.deleteUser = async (req, res) => {
  */
 exports.getFinance = async (req, res) => {
     try {
+        // MRR must reflect the price each coach is actually paying *this* period.
+        // Referred coaches inside their first 30-day window pay 20% less, so their
+        // contribution to MRR/revenue-by-tier is discounted accordingly instead of
+        // counting the full base price (which overstated recurring revenue).
         const activeUsers = await pool.query(`
-            SELECT subscription_tier, COUNT(*) as count 
-            FROM users 
-            WHERE subscription_status = 'active' AND role = 'coach' AND is_comped = false
-            GROUP BY subscription_tier
+            SELECT u.subscription_tier,
+                   CASE
+                     WHEN COALESCE((
+                       SELECT p.discount_amount > 0
+                              AND p.created_at > NOW() - INTERVAL '30 days'
+                         FROM payments p
+                        WHERE p.coach_id = u.id
+                        ORDER BY p.created_at DESC
+                        LIMIT 1
+                     ), false)
+                     THEN ${1 - FIRST_MONTH_DISCOUNT_RATE}
+                     ELSE 1.0
+                   END AS price_factor
+              FROM users u
+             WHERE u.subscription_status = 'active' AND u.role = 'coach' AND u.is_comped = false
         `);
-        
+
         let mrr = 0;
-        let arr = 0;
-        const revenue_by_tier = [];
-        
+        const tierTotals = {};
+
         activeUsers.rows.forEach(row => {
             const tierInfo = getTierInfo(row.subscription_tier || 'starter');
-            const price = tierInfo ? tierInfo.price : 0;
-            const tierTotal = price * parseInt(row.count);
-            mrr += tierTotal;
-            revenue_by_tier.push({ tier: (row.subscription_tier || 'Starter').toUpperCase(), amount: tierTotal });
+            const basePrice = tierInfo ? tierInfo.price : 0;
+            const tierAmount = basePrice * parseFloat(row.price_factor);
+            const tierKey = (row.subscription_tier || 'starter').toLowerCase();
+            tierTotals[tierKey] = (tierTotals[tierKey] || 0) + tierAmount;
+            mrr += tierAmount;
         });
-        arr = mrr * 12;
+
+        mrr = round2(mrr);
+        const revenue_by_tier = Object.entries(tierTotals).map(([tier, amount]) => ({
+            tier: tier.toUpperCase(),
+            amount: round2(amount)
+        }));
+        const arr = round2(mrr * 12);
 
         const churnRes = await pool.query(`
             SELECT 
@@ -513,19 +566,35 @@ exports.getReferrals = async (req, res) => {
 };
 
 exports.payReferral = async (req, res) => {
+    const client = await pool.connect();
     try {
         const { earningId } = req.params;
-        const earningResult = await pool.query('SELECT * FROM referral_earnings WHERE id = $1', [earningId]);
-        if (earningResult.rows.length === 0) return res.status(404).json({ error: 'Not Found' });
-        
-        const earning = earningResult.rows[0];
-        if (earning.status === 'paid') return res.status(400).json({ error: 'Already paid' });
 
-        await pool.query('UPDATE referral_earnings SET status = $1 WHERE id = $2', ['paid', earningId]);
-        await pool.query('INSERT INTO payouts (coach_id, amount, status, created_at) VALUES ($1, $2, $3, NOW())', [earning.referrer_id, earning.amount, 'paid']);
+        await client.query('BEGIN');
+
+        // Lock the earning so two admins can't pay it twice concurrently.
+        const earningResult = await client.query('SELECT * FROM referral_earnings WHERE id = $1 FOR UPDATE', [earningId]);
+        if (earningResult.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Not Found' });
+        }
+
+        const earning = earningResult.rows[0];
+        if (earning.status === 'paid') {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'Already paid' });
+        }
+
+        await client.query('UPDATE referral_earnings SET status = $1 WHERE id = $2', ['paid', earningId]);
+        await client.query(
+            'INSERT INTO payouts (coach_id, amount, status, created_at) VALUES ($1, $2, $3, NOW())',
+            [earning.referrer_id, earning.amount, 'paid']
+        );
+
+        await client.query('COMMIT');
 
         await logAudit({
-            adminId: req.user?.id, adminName: req.user?.name, adminEmail: req.user?.email,
+            adminId: req.user?.id,
             actionType: 'financial',
             actionName: 'Referral Payout',
             details: `Marked referral earning ID ${earningId} (${earning.amount}) as PAID for coach ID ${earning.referrer_id}`,
@@ -534,7 +603,11 @@ exports.payReferral = async (req, res) => {
         });
         res.json({ message: 'Marked as paid' });
     } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (rollbackErr) { /* connection may be gone */ }
+        console.error('Pay referral error:', err);
         res.status(500).json({ error: 'Internal Server Error' });
+    } finally {
+        client.release();
     }
 };
 

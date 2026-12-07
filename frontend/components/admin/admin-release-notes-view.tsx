@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react"
 import { apiFetch } from "@/lib/api"
 import { format } from "date-fns"
+import { es } from "date-fns/locale"
 import { cn } from "@/lib/utils"
 import {
   Loader2,
@@ -123,7 +124,7 @@ export function AdminReleaseNotesView() {
     const titleEs = form.titleEs.trim()
     const bodyEs = form.bodyEs.trim()
     if (!version || !titleEs || !bodyEs) {
-      setError("Version, Spanish title and Spanish body are required.")
+      setError("La versión, el título en español y el cuerpo en español son obligatorios.")
       return
     }
 
@@ -144,7 +145,7 @@ export function AdminReleaseNotesView() {
           method: "PATCH",
           body: JSON.stringify(payload),
         })
-        setNotice(`Release note v${version} updated.`)
+        setNotice(`Novedad v${version} actualizada.`)
       } else {
         const res = await apiFetch<{ notified?: number }>("/admin/release-notes", {
           method: "POST",
@@ -153,8 +154,8 @@ export function AdminReleaseNotesView() {
         const sent = res?.notified ?? 0
         setNotice(
           form.notify
-            ? `Release note v${version} published — ${sent} notification${sent === 1 ? "" : "s"} sent.`
-            : `Release note v${version} published without notifications.`,
+            ? `Novedad v${version} publicada — ${sent} ${sent === 1 ? "notificación enviada" : "notificaciones enviadas"}.`
+            : `Novedad v${version} publicada sin notificaciones.`,
         )
       }
       setFormOpen(false)
@@ -162,7 +163,7 @@ export function AdminReleaseNotesView() {
       setForm(emptyForm)
       await fetchNotes()
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to save release note")
+      setError(e instanceof Error ? e.message : "No se pudo guardar la novedad")
     } finally {
       setSaving(false)
     }
@@ -179,9 +180,9 @@ export function AdminReleaseNotesView() {
         body: JSON.stringify({ isPublished: nextPublished }),
       })
       setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, isPublished: nextPublished } : n)))
-      setNotice(`v${note.version} ${nextPublished ? "published" : "unpublished"}.`)
+      setNotice(`v${note.version} ${nextPublished ? "publicada" : "despublicada"}.`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to update release note")
+      setError(e instanceof Error ? e.message : "No se pudo actualizar la novedad")
     } finally {
       setBusyId(null)
     }
@@ -196,9 +197,9 @@ export function AdminReleaseNotesView() {
       setNotes((prev) => prev.filter((n) => n.id !== note.id))
       setDeleteId(null)
       if (editingId === note.id) closeForm()
-      setNotice(`v${note.version} deleted.`)
+      setNotice(`v${note.version} eliminada.`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to delete release note")
+      setError(e instanceof Error ? e.message : "No se pudo eliminar la novedad")
     } finally {
       setBusyId(null)
     }
@@ -218,17 +219,17 @@ export function AdminReleaseNotesView() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="flex items-center gap-2 text-2xl font-bold text-white">
-            <Sparkles className="h-5 w-5 text-[#ffd700]" /> Release Notes
+            <Sparkles className="h-5 w-5 text-[#ffd700]" /> Novedades
           </h2>
           <p className="text-sm text-[#888888]">
-            Publish what&apos;s new - every coach and trainee sees it on the Novedades page.
+            Publica lo nuevo: todos los entrenadores y alumnos lo verán en la página Novedades.
           </p>
         </div>
         <button
           onClick={startCreate}
           className="flex items-center gap-2 rounded-xl bg-[#00ff88] px-4 py-2.5 text-sm font-bold text-black transition-colors hover:bg-[#00e67a]"
         >
-          <Plus className="h-4 w-4" /> New release note
+          <Plus className="h-4 w-4" /> Nueva novedad
         </button>
       </div>
 
@@ -248,7 +249,7 @@ export function AdminReleaseNotesView() {
         <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-6">
           <div className="mb-5 flex items-center justify-between">
             <h3 className="font-bold text-white">
-              {editingId ? "Edit release note" : "New release note"}
+              {editingId ? "Editar novedad" : "Nueva novedad"}
             </h3>
             <button onClick={closeForm} className="text-[#888888] transition-colors hover:text-white">
               <X className="h-5 w-5" />
@@ -257,7 +258,7 @@ export function AdminReleaseNotesView() {
 
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
-              <Field label="Version" hint="Shown as the badge, e.g. 1.4">
+              <Field label="Versión" hint="Se muestra como insignia, p. ej. 1.4">
                 <input
                   className={inputClass}
                   value={form.version}
@@ -266,7 +267,7 @@ export function AdminReleaseNotesView() {
                   maxLength={20}
                 />
               </Field>
-              <Field label="Title (Spanish)" hint="Required — used as the English fallback">
+              <Field label="Título (español)" hint="Obligatorio — se usa como respaldo del inglés">
                 <input
                   className={inputClass}
                   value={form.titleEs}
@@ -277,7 +278,7 @@ export function AdminReleaseNotesView() {
               </Field>
             </div>
 
-            <Field label="Title (English)" hint="Optional — Spanish is used when empty">
+            <Field label="Título (inglés)" hint="Opcional — se usa el español si está vacío">
               <input
                 className={inputClass}
                 value={form.titleEn}
@@ -287,7 +288,7 @@ export function AdminReleaseNotesView() {
               />
             </Field>
 
-            <Field label="Body (Spanish)" hint="Line breaks are preserved">
+            <Field label="Contenido (español)" hint="Se conservan los saltos de línea">
               <textarea
                 className={cn(inputClass, "min-h-[120px] resize-y")}
                 value={form.bodyEs}
@@ -297,7 +298,7 @@ export function AdminReleaseNotesView() {
               />
             </Field>
 
-            <Field label="Body (English)" hint="Optional — Spanish is used when empty">
+            <Field label="Contenido (inglés)" hint="Opcional — se usa el español si está vacío">
               <textarea
                 className={cn(inputClass, "min-h-[120px] resize-y")}
                 value={form.bodyEn}
@@ -317,10 +318,10 @@ export function AdminReleaseNotesView() {
                 />
                 <span>
                   <span className="flex items-center gap-1.5 text-sm font-medium text-white">
-                    <BellRing className="h-4 w-4 text-[#00ffff]" /> Notify all coaches and trainees
+                    <BellRing className="h-4 w-4 text-[#00ffff]" /> Notificar a todos los entrenadores y alumnos
                   </span>
                   <span className="mt-0.5 block text-xs text-[#555555]">
-                    Sends an in-app notification (bell & popup) that opens the Novedades page.
+                    Envía una notificación en la app (campana y ventana emergente) que abre la página Novedades.
                   </span>
                 </span>
               </label>
@@ -333,13 +334,13 @@ export function AdminReleaseNotesView() {
                 className="flex items-center gap-2 rounded-xl bg-[#00ffff] px-5 py-2.5 text-sm font-bold text-black transition-colors hover:bg-[#00e0e0] disabled:opacity-60"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                {editingId ? "Save changes" : "Publish note"}
+                {editingId ? "Guardar cambios" : "Publicar novedad"}
               </button>
               <button
                 onClick={closeForm}
                 className="rounded-xl border border-white/[0.15] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1c2128]"
               >
-                Cancel
+                Cancelar
               </button>
             </div>
           </div>
@@ -349,14 +350,14 @@ export function AdminReleaseNotesView() {
       {/* Notes list */}
       <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#161b22]">
         <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0a0a0f] px-6 py-4">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-[#888888]">All notes</h3>
-          <span className="text-xs text-[#555555]">{notes.length} total</span>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-[#888888]">Todas las novedades</h3>
+          <span className="text-xs text-[#555555]">{notes.length} en total</span>
         </div>
 
         {notes.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <Sparkles className="mx-auto mb-3 h-8 w-8 text-[#333333]" />
-            <p className="text-sm text-[#555555]">No release notes yet. Publish your first one above.</p>
+            <p className="text-sm text-[#555555]">Aún no hay novedades. Publica la primera arriba.</p>
           </div>
         ) : (
           <ul className="divide-y divide-white/[0.05]">
@@ -380,16 +381,16 @@ export function AdminReleaseNotesView() {
                             note.isPublished ? "bg-[#00ff88]/10 text-[#00ff88]" : "bg-white/[0.06] text-[#888888]",
                           )}
                         >
-                          {note.isPublished ? "Published" : "Draft"}
+                          {note.isPublished ? "Publicada" : "Borrador"}
                         </span>
                         {note.notifiedAt && (
                           <span className="flex items-center gap-1 text-[11px] text-[#00ffff]">
-                            <BellRing className="h-3 w-3" /> notified
+                            <BellRing className="h-3 w-3" /> notificada
                           </span>
                         )}
                         {note.createdAt && (
                           <span className="text-xs text-[#555555]">
-                            {format(new Date(note.createdAt), "MMM d, yyyy HH:mm")}
+                            {format(new Date(note.createdAt), "d MMM yyyy HH:mm", { locale: es })}
                           </span>
                         )}
                       </div>
@@ -405,14 +406,14 @@ export function AdminReleaseNotesView() {
                     <div className="flex shrink-0 items-center gap-2">
                       {confirmingDelete ? (
                         <>
-                          <span className="text-xs text-[#ff4444]">Delete?</span>
+                          <span className="text-xs text-[#ff4444]">¿Eliminar?</span>
                           <button
                             onClick={() => handleDelete(note)}
                             disabled={busy}
                             className="flex items-center gap-1 rounded-lg bg-[#ff4444] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#e03030] disabled:opacity-60"
                           >
                             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                            Yes
+                            Sí
                           </button>
                           <button
                             onClick={() => setDeleteId(null)}
@@ -426,7 +427,7 @@ export function AdminReleaseNotesView() {
                           <button
                             onClick={() => handleTogglePublish(note)}
                             disabled={busy}
-                            title={note.isPublished ? "Unpublish" : "Publish"}
+                            title={note.isPublished ? "Despublicar" : "Publicar"}
                             className={cn(
                               "flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-60",
                               note.isPublished
@@ -441,21 +442,21 @@ export function AdminReleaseNotesView() {
                             ) : (
                               <Eye className="h-3.5 w-3.5" />
                             )}
-                            {note.isPublished ? "Unpublish" : "Publish"}
+                            {note.isPublished ? "Despublicar" : "Publicar"}
                           </button>
                           <button
                             onClick={() => startEdit(note)}
-                            title="Edit"
+                            title="Editar"
                             className="flex items-center gap-1.5 rounded-lg border border-white/[0.15] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#1c2128]"
                           >
-                            <Pencil className="h-3.5 w-3.5" /> Edit
+                            <Pencil className="h-3.5 w-3.5" /> Editar
                           </button>
                           <button
                             onClick={() => setDeleteId(note.id)}
-                            title="Delete"
+                            title="Eliminar"
                             className="flex items-center gap-1.5 rounded-lg border border-[#ff4444]/30 px-3 py-1.5 text-xs font-medium text-[#ff4444] transition-colors hover:bg-[#ff4444]/10"
                           >
-                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                            <Trash2 className="h-3.5 w-3.5" /> Eliminar
                           </button>
                         </>
                       )}

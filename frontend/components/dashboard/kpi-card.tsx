@@ -14,9 +14,10 @@ interface KPICardProps {
   icon: React.ReactNode
   clickable?: boolean
   onClick?: () => void
+  changeLabel?: string
 }
 
-export function KPICard({ title, value, change, accentColor, icon, clickable, onClick }: KPICardProps) {
+export function KPICard({ title, value, change, accentColor, icon, clickable, onClick, changeLabel = "vs last month" }: KPICardProps) {
   const Component = clickable ? "button" : "div"
   
   return (
@@ -62,7 +63,7 @@ export function KPICard({ title, value, change, accentColor, icon, clickable, on
               >
                 {change.value}
               </span>
-              <span className="text-sm text-[#555555]">vs last month</span>
+              <span className="text-sm text-[#555555]">{changeLabel}</span>
             </div>
           )}
         </div>

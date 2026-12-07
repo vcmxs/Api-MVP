@@ -66,12 +66,12 @@ export function AdminSidebar({ activeTab, onTabChange, collapsed, onToggleCollap
   }
 
   const navItems = [
-    { id: "overview", icon: <LayoutDashboard className="h-5 w-5" />, label: "Overview" },
-    { id: "users", icon: <Users className="h-5 w-5" />, label: "User Management" },
-    { id: "finance", icon: <DollarSign className="h-5 w-5" />, label: "Financials" },
-    { id: "referrals", icon: <Gift className="h-5 w-5" />, label: "Referrals" },
-    { id: "release-notes", icon: <Sparkles className="h-5 w-5" />, label: "Release Notes" },
-    { id: "audit", icon: <Activity className="h-5 w-5" />, label: "Audit Logs" },
+    { id: "overview", icon: <LayoutDashboard className="h-5 w-5" />, label: "Resumen" },
+    { id: "users", icon: <Users className="h-5 w-5" />, label: "Usuarios" },
+    { id: "finance", icon: <DollarSign className="h-5 w-5" />, label: "Finanzas" },
+    { id: "referrals", icon: <Gift className="h-5 w-5" />, label: "Referidos" },
+    { id: "release-notes", icon: <Sparkles className="h-5 w-5" />, label: "Novedades" },
+    { id: "audit", icon: <Activity className="h-5 w-5" />, label: "Auditoría" },
   ]
 
   const layoutClasses = collapsed
@@ -86,7 +86,7 @@ export function AdminSidebar({ activeTab, onTabChange, collapsed, onToggleCollap
             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden">
               <img src="/logo192.png" alt="Dupla Logo" className="h-full w-full object-contain" />
             </div>
-            <span className="text-xl font-bold text-white">Admin Panel</span>
+            <span className="text-xl font-bold text-white">Panel Admin</span>
           </div>
         )}
         {collapsed && (
@@ -144,7 +144,7 @@ export function AdminSidebar({ activeTab, onTabChange, collapsed, onToggleCollap
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-[#161b22] px-3 py-2 text-sm font-medium text-[#888888] transition-colors hover:border-[#ff4444]/30 hover:text-[#ff4444]"
           >
             <LogOut className="h-4 w-4" />
-            <span>Logout</span>
+            <span>Cerrar sesión</span>
           </button>
         </div>
       )}
@@ -153,7 +153,7 @@ export function AdminSidebar({ activeTab, onTabChange, collapsed, onToggleCollap
         <div className="flex justify-center border-t border-white/[0.08] p-2">
           <button
             onClick={handleLogout}
-            title="Log out"
+            title="Cerrar sesión"
             className="flex h-10 w-10 items-center justify-center rounded-xl text-[#888888] transition-colors hover:text-[#ff4444]"
           >
             <LogOut className="h-5 w-5" />
