@@ -84,13 +84,18 @@ const createTables = async () => {
         profile_pic_url TEXT,
         subscription_status VARCHAR(50) DEFAULT 'active' CHECK (subscription_status IN ('active', 'inactive', 'trial')),
         status VARCHAR(50) DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'suspended')),
+        is_verified BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `);
 
-    // Additive upgrade for databases created before this column existed:
+    // Additive upgrades for databases created before these columns existed:
     // per-user language used to render push notifications server-side.
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS language VARCHAR(5) DEFAULT 'es'`);
+    // Email verification flag. Legacy databases added it without a default,
+    // which left NULL rows that bypass the login gate; the column must exist
+    // and default to FALSE for new rows (data normalisation lives in migration 017).
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE`);
 
     // Coach-Trainee relationship table
     await client.query(`
@@ -477,7 +482,10 @@ const createTables = async () => {
   }
 };
 
-// Call createTables when module loads
-createTables();
-
+// `createTables` used to run here on module load, which meant any script doing
+// `require('./db')` — migrations, seeders, one-off checks — triggered DDL and
+// data writes against whatever DATABASE_URL pointed at. It is now opt-in:
+// `server.js` calls it once at boot, and scripts that need the schema first
+// call `pool.createTables()` explicitly.
 module.exports = pool;
+module.exports.createTables = createTables;

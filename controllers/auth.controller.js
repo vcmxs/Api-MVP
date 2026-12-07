@@ -192,7 +192,7 @@ exports.register = async (req, res) => {
                 name: user.name,
                 email: user.email,
                 role: user.role,
-                is_verified: user.is_verified
+                is_verified: !!user.is_verified
             }
         });
     } catch (err) {
@@ -248,8 +248,10 @@ exports.login = async (req, res) => {
             });
         }
 
-        // Check if the user's email is verified
-        if (userAccount.is_verified === false) {
+        // Check if the user's email is verified. A truthiness test is required so
+        // a NULL is_verified (legacy rows) is treated as unverified instead of
+        // slipping through because `NULL === false` is false.
+        if (!userAccount.is_verified) {
             console.log(`User ${userAccount.email} attempted to log in without email verification.`);
             return res.status(403).json({
                 error: 'Forbidden',
@@ -436,7 +438,7 @@ exports.googleLogin = async (req, res) => {
         // account created (or first signed in) this way must never stay flagged
         // as unverified — otherwise a later password login would be blocked and
         // require a manual is_verified flip in the database.
-        if (payload.email_verified !== false && user.is_verified === false) {
+        if (payload.email_verified !== false && !user.is_verified) {
             await pool.query('UPDATE users SET is_verified = TRUE WHERE id = $1', [user.id]);
             user.is_verified = true;
         }

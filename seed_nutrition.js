@@ -34,9 +34,10 @@ const parseCSVLine = (line) => {
 };
 
 const seedNutrition = async () => {
-    // Wait for db.js to initialize tables (race condition fix)
-    console.log('⏳ Waiting for database tables to initialize...');
-    await new Promise(resolve => setTimeout(resolve, 5000));
+    // Ensure the schema exists: db.js no longer creates tables on import, so a
+    // direct run of this seeder must request it explicitly.
+    console.log('⏳ Ensuring database tables exist...');
+    await pool.createTables();
 
     const client = await pool.connect();
 

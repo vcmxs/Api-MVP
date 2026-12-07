@@ -15,6 +15,15 @@ const checkExpiredSubscriptions = require('./cron/checkSubscriptions');
 const { getExerciseVideo } = require('./services/youtubeSearchService');
 const { resolveExerciseLocale } = require('./utils/exercise-language');
 const { expandExerciseToken, normalizeExerciseSearch } = require('./utils/exercise-search');
+const pool = require('./db');
+
+// Create the schema exactly once, explicitly. `db.js` no longer runs
+// `createTables()` on import, so merely requiring the pool elsewhere (migrations,
+// seeders, one-off checks) can no longer trigger DDL. Errors are logged; reads
+// through the pool keep working regardless.
+pool.createTables().catch((err) => {
+  console.error('Failed to create database tables:', err.message);
+});
 
 const app = express();
 const server = http.createServer(app); // Create HTTP server
