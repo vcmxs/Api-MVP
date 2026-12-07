@@ -864,6 +864,28 @@ const es: TranslationKeys = {
     inviteBannerFallback: "Al iniciar sesión se aplicará tu invitación de entrenador."
   },
 
+  // ── Verify Email Page ─────────────────────────────────────────────────────
+  verifyEmailPage: {
+    title: "Verifica tu Correo",
+    subtitle: "Confirma tu cuenta con el PIN de 6 dígitos",
+    info: "Enviamos un PIN de confirmación de 6 dígitos a tu correo. Expira en 15 minutos.",
+    emailLabel: "Correo Electrónico",
+    emailPlaceholder: "tucorreo@ejemplo.com",
+    pinLabel: "PIN de 6 dígitos de tu correo",
+    submit: "Verificar Cuenta",
+    verifying: "Verificando...",
+    resend: "Reenviar PIN",
+    resending: "Enviando...",
+    resent: "¡Enviado!",
+    didNotReceive: "¿No recibiste el correo?",
+    successTitle: "¡Correo Verificado!",
+    successDesc: "Tu correo está confirmado. Inicia sesión para continuar.",
+    backToLogin: "Volver al Inicio",
+    errorEmail: "Por favor ingresa tu correo electrónico.",
+    errorPinComplete: "Por favor ingresa el PIN completo de 6 dígitos.",
+    errorGeneric: "No se pudo verificar. Inténtalo de nuevo."
+  },
+
   // ── Join Page (coach invite link) ─────────────────────────────────────────
   joinPage: {
     title: "Un entrenador te invitó",

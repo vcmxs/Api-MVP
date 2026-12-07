@@ -6,6 +6,74 @@ const { consumeInvite } = require('../services/coachInviteService');
 const { CoachLinkError } = require('../services/coachLinkService');
 
 /**
+ * Builds the session payload (JWT + user profile) returned by every endpoint that
+ * signs a user in. Email verification, password login and Google sign-in must
+ * hand the client the exact same shape so the dashboard hydrates identically.
+ */
+async function buildSessionResponse(user) {
+    let coachSubscription = null;
+    let coachId = null;
+    let coachName = null;
+
+    if (user.role === 'trainee') {
+        try {
+            const coachSubResult = await pool.query(
+                `SELECT ct.subscription_status, ct.subscription_end_date, ct.coach_id, u.name as coach_name 
+                 FROM coach_trainee ct
+                 JOIN users u ON u.id = ct.coach_id
+                 WHERE ct.trainee_id = $1 
+                 ORDER BY ct.subscription_end_date DESC 
+                 LIMIT 1`,
+                [user.id]
+            );
+            if (coachSubResult.rows.length > 0) {
+                coachSubscription = coachSubResult.rows[0];
+                coachId = coachSubResult.rows[0].coach_id;
+                coachName = coachSubResult.rows[0].coach_name;
+            }
+        } catch (err) {
+            console.error('Error fetching coach subscription:', err);
+        }
+    }
+
+    const jwt = require('jsonwebtoken');
+    const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_in_production';
+    const token = jwt.sign(
+        {
+            id: user.id,
+            email: user.email,
+            role: user.role,
+            // Exercise names are rendered in this language. Existing tokens
+            // fall back to ?lang / Accept-Language until the next login.
+            language: user.language || 'es'
+        },
+        JWT_SECRET,
+        { expiresIn: '365d' } // Token expires in 365 days (1 year)
+    );
+
+    return {
+        token,
+        user: {
+            id: user.id.toString(),
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            subscriptionStatus: user.subscription_status,
+            subscriptionTier: user.subscription_tier,
+            coachSubscriptionStatus: coachSubscription ? coachSubscription.subscription_status : null,
+            coachSubscriptionEndDate: coachSubscription ? coachSubscription.subscription_end_date : null,
+            coachId,
+            coachName,
+            assigned_coach: coachName,
+            status: user.status,
+            referredBy: user.referred_by,
+            referralCode: user.referral_code,
+            referralDiscountUsed: user.referral_discount_used
+        }
+    };
+}
+
+/**
  * Register a new user
  */
 exports.register = async (req, res) => {
@@ -364,6 +432,15 @@ exports.googleLogin = async (req, res) => {
             }
         }
 
+        // Google has already proven ownership of this email address, so an
+        // account created (or first signed in) this way must never stay flagged
+        // as unverified — otherwise a later password login would be blocked and
+        // require a manual is_verified flip in the database.
+        if (payload.email_verified !== false && user.is_verified === false) {
+            await pool.query('UPDATE users SET is_verified = TRUE WHERE id = $1', [user.id]);
+            user.is_verified = true;
+        }
+
         // Generate JWT token
         const jwt = require('jsonwebtoken');
         const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_in_production';
@@ -471,7 +548,14 @@ exports.verifyEmail = async (req, res) => {
             [user.id]
         );
 
-        res.json({ message: 'Email verified successfully. You can now log in.' });
+        // Registration no longer issues a token, so this is the last step: sign
+        // the user in right here instead of bouncing them back to the login form.
+        user.is_verified = true;
+        const session = await buildSessionResponse(user);
+        res.json({
+            message: 'Email verified successfully.',
+            ...session
+        });
     } catch (err) {
         console.error('Email verification error:', err);
         res.status(500).json({ error: 'Internal Server Error' });

@@ -862,6 +862,28 @@ const en = {
     inviteBannerFallback: "After signing in your coach invite will be applied."
   },
 
+  // ── Verify Email Page ─────────────────────────────────────────────────────
+  verifyEmailPage: {
+    title: "Verify Your Email",
+    subtitle: "Confirm your account with the 6-digit PIN",
+    info: "We sent a 6-digit confirmation PIN to your email. It expires in 15 minutes.",
+    emailLabel: "Email Address",
+    emailPlaceholder: "you@example.com",
+    pinLabel: "6-digit PIN from your email",
+    submit: "Verify Account",
+    verifying: "Verifying...",
+    resend: "Resend PIN",
+    resending: "Sending...",
+    resent: "Sent!",
+    didNotReceive: "Didn't receive the email?",
+    successTitle: "Email Verified!",
+    successDesc: "Your email is confirmed. Please sign in to continue.",
+    backToLogin: "Back to Login",
+    errorEmail: "Please enter your email address.",
+    errorPinComplete: "Please enter the complete 6-digit PIN.",
+    errorGeneric: "Verification failed. Please try again."
+  },
+
   // ── Join Page (coach invite link) ─────────────────────────────────────────
   joinPage: {
     title: "You've been invited by a coach",

@@ -144,6 +144,16 @@ export default function LoginPage() {
         body: JSON.stringify({ email: identifier, password }),
       })
       const data = await res.json()
+
+      // Unverified accounts cannot get a token: send them straight to the PIN
+      // screen instead of leaving them stuck on a red error message.
+      if (res.status === 403 && data?.needsVerification) {
+        const verifyParams = new URLSearchParams({ email: data.email ?? identifier.trim() })
+        if (coachInviteCode) verifyParams.set("coach", coachInviteCode)
+        router.push(`/verify-email?${verifyParams.toString()}`)
+        return
+      }
+
       if (!res.ok) throw new Error(data?.message ?? t("loginPage.error"))
       
       if (rememberMe) {

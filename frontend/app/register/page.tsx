@@ -98,12 +98,16 @@ export default function RegisterPage() {
         console.warn('Coach invite warning:', resData.inviteWarning);
       }
 
-      if (resData.token) {
+      if (resData.token && !resData.requiresVerification) {
         setAuth(resData.token, resData.user);
         router.push('/dashboard');
       } else {
-        // Registration now requires email verification before a token is issued.
-        router.push('/login');
+        // Registration no longer issues a token: the account must confirm the
+        // 6-digit PIN first. Carry the email (and coach code, in case the invite
+        // could not be consumed yet) so /verify-email can finish the job.
+        const verifyParams = new URLSearchParams({ email: formData.email.trim() });
+        if (coachInviteCode) verifyParams.set('coach', coachInviteCode);
+        router.push(`/verify-email?${verifyParams.toString()}`);
       }
     } catch (err: any) {
       setError(err.message || t('registerPage.errorGeneric'));
