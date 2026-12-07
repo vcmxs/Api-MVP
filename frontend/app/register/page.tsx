@@ -28,6 +28,7 @@ export default function RegisterPage() {
   const [coachInviteCode, setCoachInviteCode] = useState('');
   const [coachInvitePreview, setCoachInvitePreview] = useState<CoachInvitePreview | null>(null);
   const [inviteWarning, setInviteWarning] = useState('');
+  const [refInviteCode, setRefInviteCode] = useState('');
 
   // Coach invite link: /join/<code> sends the trainee here with ?coach=<code>.
   useEffect(() => {
@@ -37,6 +38,19 @@ export default function RegisterPage() {
     fetchInvitePreview(code)
       .then((preview) => setCoachInvitePreview(preview))
       .catch(() => { /* the banner falls back to showing just the code */ });
+  }, []);
+
+  // Win-Win referral link: /register?ref=<code> prefills the referral code and
+  // selects the coach role (the win-win program is coach -> coach commissions).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('ref') ?? params.get('referral');
+    if (!raw) return;
+    const code = raw.trim().toUpperCase();
+    if (!code) return;
+    setRefInviteCode(code);
+    setFormData((f) => ({ ...f, referralCode: code, role: 'coach' }));
   }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
@@ -259,6 +273,25 @@ export default function RegisterPage() {
                 {coachInvitePreview.message}
               </p>
             )}
+          </div>
+        )}
+
+        {/* Win-Win referral banner (arrives from /register?ref=<code>) */}
+        {refInviteCode && (
+          <div style={{
+            marginBottom: '20px',
+            padding: '14px 16px',
+            borderRadius: '12px',
+            background: 'rgba(0,255,136,0.08)',
+            border: '1px solid rgba(0,255,136,0.25)',
+            textAlign: 'center'
+          }}>
+            <p style={{ margin: 0, color: '#00ff88', fontSize: '14px', fontWeight: '700', lineHeight: '1.4' }}>
+              {t('registerPage.refInvitedTitle')}
+            </p>
+            <p style={{ margin: '6px 0 0', color: '#8892A4', fontSize: '12px', lineHeight: '1.4' }}>
+              {t('registerPage.refInvitedHint').replace('{code}', refInviteCode)}
+            </p>
           </div>
         )}
 

@@ -1,13 +1,14 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { Copy, Check, Loader2, Gift, Users, DollarSign, Wallet } from "lucide-react"
+import { Copy, Check, Loader2, Gift, Users, DollarSign, Wallet, Share2, Link2 } from "lucide-react"
 import { apiFetch } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { useT } from "@/lib/i18n"
 
 interface ReferralStats {
   referralCode?: string
+  referralUrl?: string
   referralCount?: number
   totalEarnings?: number
   currentBalance?: number
@@ -24,6 +25,9 @@ export function WinWinView() {
   const [applyError, setApplyError] = useState("")
   const [applySuccess, setApplySuccess] = useState("")
   const [copied, setCopied] = useState(false)
+  const [shareCopied, setShareCopied] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shareError, setShareError] = useState("")
 
   useEffect(() => { loadStats() }, [])
 
@@ -69,6 +73,55 @@ export function WinWinView() {
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     })
+  }
+
+  const handleCopyLink = async () => {
+    if (!stats?.referralUrl) return
+    setShareError("")
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(stats.referralUrl)
+      } else {
+        // Older browsers / non-secure contexts
+        const area = document.createElement("textarea")
+        area.value = stats.referralUrl
+        area.style.position = "fixed"
+        area.style.opacity = "0"
+        document.body.appendChild(area)
+        area.select()
+        document.execCommand("copy")
+        document.body.removeChild(area)
+      }
+      setShareCopied(true)
+      setTimeout(() => setShareCopied(false), 2000)
+    } catch {
+      setShareError(t("winWinView.shareError"))
+    }
+  }
+
+  const handleShareLink = async () => {
+    if (!stats?.referralUrl) return
+    setSharing(true)
+    setShareError("")
+    try {
+      if (typeof navigator !== "undefined" && navigator.share) {
+        await navigator.share({
+          title: t("winWinView.shareTitle"),
+          text: t("winWinView.shareHint"),
+          url: stats.referralUrl,
+        })
+      } else {
+        window.open(
+          `https://wa.me/?text=${encodeURIComponent(`${t("winWinView.shareHint")} ${stats.referralUrl}`)}`,
+          "_blank",
+          "noopener,noreferrer"
+        )
+      }
+    } catch {
+      // The user dismissed the native share sheet — nothing to do.
+    } finally {
+      setSharing(false)
+    }
   }
 
   if (loading) {
@@ -136,6 +189,41 @@ export function WinWinView() {
           {copied ? <Check className="h-5 w-5" /> : <Copy className="h-5 w-5" />}
         </button>
         <p className="text-xs text-[#555555]">{copied ? t("winWinView.copied") : t("winWinView.clickToCopy")}</p>
+      </div>
+
+      {/* Shareable referral link (same copy/share UX as the trainee invite) */}
+      <div className="rounded-2xl border border-[#00ffff]/20 bg-[#161b22] p-4 sm:p-5">
+        <div className="flex items-center gap-2">
+          <Link2 className="h-4 w-4 shrink-0 text-[#00ffff]" />
+          <h3 className="text-sm font-semibold text-white">{t("winWinView.shareTitle")}</h3>
+        </div>
+        <p className="mt-1 text-xs text-[#888888]">{t("winWinView.shareHint")}</p>
+
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <code className="min-w-0 flex-1 truncate rounded-xl border border-white/[0.08] bg-[#0a0a0f] px-3 py-2.5 text-xs text-[#00ffff]">
+            {stats?.referralUrl ?? "…"}
+          </code>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleCopyLink}
+              disabled={!stats?.referralUrl}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#00ffff] px-3 py-2.5 text-xs font-semibold text-black transition-all hover:bg-[#00ffff]/90 disabled:opacity-50 sm:flex-initial"
+            >
+              {shareCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              <span className="whitespace-nowrap">{shareCopied ? t("winWinView.shareCopied") : t("winWinView.shareCopyLink")}</span>
+            </button>
+            <button
+              onClick={handleShareLink}
+              disabled={!stats?.referralUrl || sharing}
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0a0a0f] px-3 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#1c222b] disabled:opacity-50 sm:flex-initial"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span className="whitespace-nowrap">{t("winWinView.shareShare")}</span>
+            </button>
+          </div>
+        </div>
+
+        {shareError && <p className="mt-2 text-[11px] text-[#ff4444]">{shareError}</p>}
       </div>
 
       {/* Stats */}

@@ -1,5 +1,8 @@
 const pool = require('../config/database');
 const User = require('../models/User');
+// Reused so the shareable referral link resolves the same base URL
+// (WEB_APP_URL → request Origin → prod) as the coach invite link.
+const { resolveWebAppUrl } = require('../services/coachInviteService');
 
 /**
  * Get referral statistics for the current user
@@ -78,8 +81,13 @@ exports.getStats = async (req, res) => {
             }
         }
 
+        // Shareable link that pre-fills the referral code on the coach signup
+        // form (/register?ref=CODE). Built server-side so localhost stays local.
+        const referralUrl = `${resolveWebAppUrl(req)}/register?ref=${user.referral_code}`;
+
         res.json({
             referralCode: user.referral_code,
+            referralUrl,
             referralCount,
             totalEarnings,
             currentBalance,
