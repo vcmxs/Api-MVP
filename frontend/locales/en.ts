@@ -415,6 +415,8 @@ const en = {
     effortTitle: "Effort",
     rpeLabel: "RPE",
     rirLabel: "RIR",
+    // What a RIR row shows when the set was taken past the last good rep.
+    failure: "Failure",
     rpeHint: "How hard the set should feel (10 = max effort).",
     rirHint: "Reps left in the tank at the end of the set (0 = none left).",
     effortHint: "Ask the trainee to report how hard each set felt.",

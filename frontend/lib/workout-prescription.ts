@@ -322,6 +322,8 @@ export function buildPrescriptionPayload(
         exerciseOrder: index,
         track_rpe: trackRpe ? 1 : 0,
         track_rir: trackRir ? 1 : 0,
+        // `??` keeps a `0` and the RIR failure sentinel (`-1`); only
+        // null/undefined fall back to the previous target.
         rpe: trackRpe ? row.rpe ?? before?.rpe ?? null : null,
         rir: trackRir ? row.rir ?? before?.rir ?? null : null,
         targetDistance: row.targetDistance ?? before?.targetDistance ?? before?.target_distance,

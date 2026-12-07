@@ -1,11 +1,11 @@
 "use client"
 
-import { NumberField } from "@/components/ui/number-field"
 import { useT } from "@/lib/i18n"
 import {
-  DEFAULT_RIR, DEFAULT_RPE, EFFORT_MAX, EFFORT_MIN, rirColor, rpeColor,
+  DEFAULT_RIR, DEFAULT_RPE, rirColor, rpeColor,
 } from "@/lib/intensity"
 import { cn } from "@/lib/utils"
+import { EffortPicker } from "./effort-picker"
 
 /**
  * The RPE/RIR patch an effort control sends back.
@@ -89,38 +89,27 @@ export function EffortFields({ rpe, rir, trackRpe, trackRir, onChange, className
         <div className={cn("mt-2 grid gap-2", showRpe && showRir ? "grid-cols-2" : "grid-cols-1")}>
           {showRpe && (
             <div>
-              <div className="mb-0.5 flex h-4 items-center justify-between gap-2">
-                <span className="text-[9px] text-[#555555]">{t.workouts.rpeLabel}</span>
-                <span className="text-[10px] font-bold tabular-nums" style={{ color: rpeTone }}>{rpe ?? "—"}</span>
-              </div>
-              <NumberField
-                value={rpe ?? DEFAULT_RPE}
-                decimal={false}
-                min={EFFORT_MIN}
-                max={EFFORT_MAX}
-                aria-label={t.workouts.rpeLabel}
+              <span className="text-[9px] text-[#555555]">{t.workouts.rpeLabel}</span>
+              <EffortPicker
+                kind="rpe"
+                value={rpe}
                 onChange={(value) => onChange({ rpe: value })}
-                className={cn("px-1.5 py-1 text-center text-sm font-bold", inputClassName)}
-                style={{ color: rpeTone, borderColor: `${rpeTone}55` }}
+                ariaLabel={t.workouts.rpeLabel}
+                className={cn("mt-0.5 w-full", inputClassName)}
               />
               <p className="mt-0.5 text-[9px] leading-tight text-[#555555]">{t.workouts.rpeHint}</p>
             </div>
           )}
           {showRir && (
             <div>
-              <div className="mb-0.5 flex h-4 items-center justify-between gap-2">
-                <span className="text-[9px] text-[#555555]">{t.workouts.rirLabel}</span>
-                <span className="text-[10px] font-bold tabular-nums" style={{ color: rirTone }}>{rir ?? "—"}</span>
-              </div>
-              <NumberField
-                value={rir ?? DEFAULT_RIR}
-                decimal={false}
-                min={EFFORT_MIN}
-                max={EFFORT_MAX}
-                aria-label={t.workouts.rirLabel}
+              <span className="text-[9px] text-[#555555]">{t.workouts.rirLabel}</span>
+              <EffortPicker
+                kind="rir"
+                value={rir}
                 onChange={(value) => onChange({ rir: value })}
-                className={cn("px-1.5 py-1 text-center text-sm font-bold", inputClassName)}
-                style={{ color: rirTone, borderColor: `${rirTone}55` }}
+                allowFailure
+                ariaLabel={t.workouts.rirLabel}
+                className={cn("mt-0.5 w-full", inputClassName)}
               />
               <p className="mt-0.5 text-[9px] leading-tight text-[#555555]">{t.workouts.rirHint}</p>
             </div>

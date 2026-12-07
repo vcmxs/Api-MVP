@@ -21,7 +21,7 @@ import {
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatLoad } from "@/lib/format"
-import { rirColor, rpeColor } from "@/lib/intensity"
+import { formatEffort, rirColor, rpeColor } from "@/lib/intensity"
 import { useLanguage, useT } from "@/lib/i18n"
 import {
   buildChartData,
@@ -359,10 +359,10 @@ function LogRow({ log, dateLocale }: { log: DecoratedLog; dateLocale: string }) 
     meta.push({ key: "set", label: pv.setLabel.replace("{number}", String(set.setNumber)) })
   }
   if (set.rpe !== null) {
-    meta.push({ key: "rpe", label: `RPE ${set.rpe}`, color: rpeColor(set.rpe) })
+    meta.push({ key: "rpe", label: `RPE ${formatEffort("rpe", set.rpe)}`, color: rpeColor(set.rpe) })
   }
   if (set.rir !== null) {
-    meta.push({ key: "rir", label: `RIR ${set.rir}`, color: rirColor(set.rir) })
+    meta.push({ key: "rir", label: `RIR ${formatEffort("rir", set.rir)}`, color: rirColor(set.rir) })
   }
 
   const deltas: string[] = []

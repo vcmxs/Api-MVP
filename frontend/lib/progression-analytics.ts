@@ -5,6 +5,8 @@
  * be unit tested or reused by both the real dashboard view and the demo route.
  */
 
+import { RIR_FAILURE } from "./intensity"
+
 export interface ProgressionSetRow {
   date?: string
   completed_at?: string
@@ -439,7 +441,9 @@ function aggregateGroup(
     .filter((value): value is number => value !== null)
   const rirs = group
     .map((set) => set.rir)
-    .filter((value): value is number => value !== null)
+    // A set taken to failure is stored as `RIR_FAILURE` (-1); averaging it in
+    // would drag the effort line below zero, so it is left out of the mean.
+    .filter((value): value is number => value !== null && value !== RIR_FAILURE)
 
   let effort: number | null = null
   let effortKind: "rpe" | "rir" | null = null

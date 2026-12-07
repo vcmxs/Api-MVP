@@ -930,7 +930,12 @@ export function AssignWorkoutModal({
                         <CalendarDays className="h-4 w-4 text-[#888888]" />
                       </button>
                     </PopoverTrigger>
-                    <PopoverContent className="w-auto border-white/[0.08] bg-[#161b22] p-0" align="start">
+                    <PopoverContent
+                      // The modal is stacked at z-200, so the calendar needs
+                      // to sit above it (default z-50 hides behind).
+                      className="z-[300] pointer-events-auto w-auto border-white/[0.08] bg-[#161b22] p-0"
+                      align="start"
+                    >
                       <Calendar mode="single" selected={scheduledDate}
                         onSelect={(d) => { if (d) { setScheduledDate(d); setDatePickerOpen(false) } }} className="text-white" />
                     </PopoverContent>

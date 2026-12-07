@@ -417,6 +417,8 @@ const es: TranslationKeys = {
     effortTitle: "Esfuerzo",
     rpeLabel: "RPE",
     rirLabel: "RIR",
+    // Lo que muestra una fila de RIR cuando la serie fue al fallo.
+    failure: "Fallo",
     rpeHint: "Cuán duro debe sentirse la serie (10 = esfuerzo máximo).",
     rirHint: "Repeticiones que quedan al terminar la serie (0 = ninguna).",
     effortHint: "Pídele al alumno que registre cuán duro sintió cada serie.",

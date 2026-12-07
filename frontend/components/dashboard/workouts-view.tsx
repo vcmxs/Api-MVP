@@ -24,9 +24,10 @@ import { useLanguage, useT } from "@/lib/i18n"
 import type { TranslationKeys } from "@/locales/en"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
+import { EffortPicker } from "./effort-picker"
 import { WorkoutPrescriptionEditor } from "./workout-prescription-editor"
 import type { PrescriptionExercise } from "@/lib/workout-prescription"
-import { DEFAULT_RIR, DEFAULT_RPE, rirColor, rpeColor } from "@/lib/intensity"
+import { DEFAULT_RIR, DEFAULT_RPE, formatEffort, rirColor, rpeColor } from "@/lib/intensity"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import type { AgendaWorkout } from "./workout-row"
@@ -485,6 +486,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         weightUnit: exercise.weightUnit ?? exercise.weight_unit ?? "kg",
         // Actual effort of the set. Only sent for the columns the plan tracks,
         // so turning RPE off in the prescription clears it on the next save.
+        // `Math.round` leaves the RIR failure sentinel (-1) untouched.
         rpe: showRpe ? Math.round(rpe) : null,
         rir: showRir ? Math.round(rir) : null,
         completed: true,
@@ -538,12 +540,12 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         <span className="truncate text-center text-sm font-medium text-white">{roReps ?? "—"}</span>
         {showRpe && (
           <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
-            {log?.rpe ?? "—"}
+            {formatEffort("rpe", log?.rpe)}
           </span>
         )}
         {showRir && (
           <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rirColor(log?.rir) ?? "#555555" }}>
-            {log?.rir ?? "—"}
+            {formatEffort("rir", log?.rir)}
           </span>
         )}
         <span aria-hidden />
@@ -568,12 +570,12 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         <span className="truncate text-center text-sm font-medium text-white">{r ?? "—"}</span>
         {showRpe && (
           <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
-            {log?.rpe ?? "—"}
+            {formatEffort("rpe", log?.rpe)}
           </span>
         )}
         {showRir && (
           <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rirColor(log?.rir) ?? "#555555" }}>
-            {log?.rir ?? "—"}
+            {formatEffort("rir", log?.rir)}
           </span>
         )}
         <div className="flex items-center justify-end gap-0.5 sm:gap-1">
@@ -613,27 +615,22 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         className="min-w-0 px-1.5 py-1.5 text-center text-sm"
       />
       {showRpe && (
-        <NumberField
+        <EffortPicker
+          kind="rpe"
           value={rpe}
           onChange={(next) => { userEdited.current = true; setRpe(next) }}
-          decimal={false}
-          min={0}
-          max={10}
-          aria-label={t.workouts.rpeLabel}
-          className="min-w-0 px-1 py-1.5 text-center text-sm font-bold"
-          style={{ color: rpeColor(rpe) ?? "#ffd700", borderColor: `${rpeColor(rpe) ?? "#ffd700"}55` }}
+          ariaLabel={t.workouts.rpeLabel}
+          className="min-w-0 w-full"
         />
       )}
       {showRir && (
-        <NumberField
+        <EffortPicker
+          kind="rir"
           value={rir}
           onChange={(next) => { userEdited.current = true; setRir(next) }}
-          decimal={false}
-          min={0}
-          max={10}
-          aria-label={t.workouts.rirLabel}
-          className="min-w-0 px-1 py-1.5 text-center text-sm font-bold"
-          style={{ color: rirColor(rir) ?? "#ffd700", borderColor: `${rirColor(rir) ?? "#ffd700"}55` }}
+          allowFailure
+          ariaLabel={t.workouts.rirLabel}
+          className="min-w-0 w-full"
         />
       )}
       <div className="flex items-center justify-end gap-0.5 sm:gap-1">
@@ -1678,7 +1675,12 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
                     <CalendarDays className="h-4 w-4 text-[#888888]" />
                   </button>
                 </PopoverTrigger>
-                <PopoverContent className="w-auto border-white/[0.08] bg-[#161b22] p-0" align="start">
+                <PopoverContent
+                  // This builder sheet is stacked at z-200, so the calendar
+                  // needs to sit above it (default z-50 hides behind).
+                  className="z-[300] pointer-events-auto w-auto border-white/[0.08] bg-[#161b22] p-0"
+                  align="start"
+                >
                   <CalendarPicker mode="single" selected={scheduledDate} onSelect={(d) => { if (d) { setScheduledDate(d); setDatePickerOpen(false) } }} className="text-white" />
                 </PopoverContent>
               </Popover>

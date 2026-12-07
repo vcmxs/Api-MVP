@@ -15,7 +15,7 @@ import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn, getLocalISOString } from "@/lib/utils"
 import { formatDecimal, formatLoad, isPlatesUnit } from "@/lib/format"
-import { rirColor, rpeColor } from "@/lib/intensity"
+import { formatEffort, rirColor, rpeColor } from "@/lib/intensity"
 import { parseExerciseNotes, type ExerciseNoteEntry } from "@/lib/exercise-notes"
 import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import { groupLabel, linkAccent } from "./exercise-reorder"
@@ -1214,10 +1214,10 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                               {t.workouts?.target || "Target:"} {ex.sets} {t.traineeDetail?.sets || "sets"} × {ex.reps} {t.traineeDetail?.reps || "reps"}
                               {targetWeight != null && targetWeight > 0 && ` @ ${formatLoad(targetWeight, ex.weight_unit ?? ex.weightUnit, t.workouts.loadPlates)}`}
                               {showRpe && ex.rpe != null && (
-                                <span className="ml-1.5 font-bold" style={{ color: rpeColor(ex.rpe) }}>RPE {ex.rpe}</span>
+                                <span className="ml-1.5 font-bold" style={{ color: rpeColor(ex.rpe) }}>RPE {formatEffort("rpe", ex.rpe)}</span>
                               )}
                               {showRir && ex.rir != null && (
-                                <span className="ml-1.5 font-bold" style={{ color: rirColor(ex.rir) }}>RIR {ex.rir}</span>
+                                <span className="ml-1.5 font-bold" style={{ color: rirColor(ex.rir) }}>RIR {formatEffort("rir", ex.rir)}</span>
                               )}
                             </p>
                           </div>
@@ -1296,7 +1296,7 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                             className="truncate text-center font-bold tabular-nums"
                                             style={{ color: rpeColor(log.rpe) ?? "#555555" }}
                                           >
-                                            {log.rpe != null ? log.rpe : "—"}
+                                            {formatEffort("rpe", log.rpe)}
                                           </span>
                                         )}
                                         {showRir && (
@@ -1304,7 +1304,7 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                             className="truncate text-center font-bold tabular-nums"
                                             style={{ color: rirColor(log.rir) ?? "#555555" }}
                                           >
-                                            {log.rir != null ? log.rir : "—"}
+                                            {formatEffort("rir", log.rir)}
                                           </span>
                                         )}
                                         {!showRpe && !showRir && (
@@ -1392,10 +1392,10 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                           {t.workouts?.target || "Target:"} {ex.sets} {t.traineeDetail?.sets || "sets"} × {ex.reps} {t.traineeDetail?.reps || "reps"}
                                           {(ex.target_weight ?? ex.targetWeight) != null && Number(ex.target_weight ?? ex.targetWeight) > 0 && ` @ ${formatLoad(ex.target_weight ?? ex.targetWeight, ex.weight_unit ?? ex.weightUnit, t.workouts.loadPlates)}`}
                                           {showRpe && ex.rpe != null && (
-                                            <span className="ml-1.5 font-bold" style={{ color: rpeColor(ex.rpe) }}>RPE {ex.rpe}</span>
+                                            <span className="ml-1.5 font-bold" style={{ color: rpeColor(ex.rpe) }}>RPE {formatEffort("rpe", ex.rpe)}</span>
                                           )}
                                           {showRir && ex.rir != null && (
-                                            <span className="ml-1.5 font-bold" style={{ color: rirColor(ex.rir) }}>RIR {ex.rir}</span>
+                                            <span className="ml-1.5 font-bold" style={{ color: rirColor(ex.rir) }}>RIR {formatEffort("rir", ex.rir)}</span>
                                           )}
                                         </p>
                                       </div>
@@ -1432,12 +1432,12 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                           <span className="w-12 shrink-0 text-center font-medium text-white sm:w-14">{reps != null ? `${reps}` : "—"}</span>
                                           {showRpe && (
                                             <span className="w-8 shrink-0 text-center font-bold tabular-nums sm:w-10" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
-                                              {log?.rpe != null ? log.rpe : "—"}
+                                              {formatEffort("rpe", log?.rpe)}
                                             </span>
                                           )}
                                           {showRir && (
                                             <span className="w-8 shrink-0 text-center font-bold tabular-nums sm:w-10" style={{ color: rirColor(log?.rir) ?? "#555555" }}>
-                                              {log?.rir != null ? log.rir : "—"}
+                                              {formatEffort("rir", log?.rir)}
                                             </span>
                                           )}
                                           {!showRpe && !showRir && <span className="w-8 shrink-0 text-right pr-1 text-xs font-semibold sm:w-10 sm:pr-2" style={{ color: isDone ? "#00ff88" : "#555555" }}>{isDone ? "✓" : "—"}</span>}

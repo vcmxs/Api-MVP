@@ -699,6 +699,8 @@ exports.logExerciseSet = async (req, res) => {
     try {
         if (!(await assertExerciseInPlan(req, res))) return;
 
+        // `rir` may carry the failure sentinel (-1): the INTEGER column stores
+        // it as-is and returns it unchanged, so it is forwarded without clamping.
         const { setNumber, repsCompleted, weightUsed, weightUnit, notes, rpe, rir, distance, duration, calories, completed } = req.body;
         const { workoutPlanId, exerciseId } = req.params;
 
