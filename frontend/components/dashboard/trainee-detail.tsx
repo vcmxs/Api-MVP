@@ -14,7 +14,7 @@ import { ManageSubscriptionModal } from "./manage-subscription-modal"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn, getLocalISOString } from "@/lib/utils"
-import { formatDecimal, formatLoad, isPlatesUnit } from "@/lib/format"
+import { formatDecimal, formatLoad, normalizeLoadUnit } from "@/lib/format"
 import { formatEffort, rirColor, rpeColor } from "@/lib/intensity"
 import { parseExerciseNotes, type ExerciseNoteEntry } from "@/lib/exercise-notes"
 import { ExerciseReferenceButton } from "./exercise-reference-dialog"
@@ -22,6 +22,15 @@ import { groupLabel, linkAccent } from "./exercise-reorder"
 import { WorkoutPrescriptionEditor } from "./workout-prescription-editor"
 import type { PrescriptionExercise } from "@/lib/workout-prescription"
 import type { ApiTrainee } from "./trainees-view"
+import type { TranslationKeys } from "@/locales/en"
+
+/** Weight-column header labelled with the load unit actually assigned. */
+function weightColumnLabel(unit: string | null | undefined, t: TranslationKeys): string {
+  const loadUnit = normalizeLoadUnit(unit)
+  if (loadUnit === "plates") return t.workouts.weightColumnPlates
+  if (loadUnit === "lb") return t.workouts.weightColumnLb
+  return t.workouts.weightColumnKg
+}
 
 // ── API types ─────────────────────────────────────────────────────────────
 
@@ -1239,7 +1248,7 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                 <>
                                   <span className="truncate text-center">{t.workouts?.lastColumn || "Last"}</span>
                                   <span className="truncate text-center">
-                                    {isPlatesUnit(ex.weight_unit ?? ex.weightUnit) ? t.workouts.loadPlates : (t.workouts?.weightColumn || "Weight")}
+                                    {weightColumnLabel(ex.weight_unit ?? ex.weightUnit, t)}
                                   </span>
                                   <span className="truncate text-center">{t.workouts?.repsColumn || "Reps"}</span>
                                   {showRpe && <span className="truncate text-center">RPE</span>}
@@ -1409,7 +1418,7 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                           <span className="w-7 shrink-0 truncate">{t.workouts?.setColumn || "Set"}</span>
                                           <span className="w-12 shrink-0 truncate text-center sm:w-16">{t.workouts?.lastColumn || "Last"}</span>
                                           <span className="min-w-0 flex-1 truncate text-center sm:w-20 sm:flex-none">
-                                            {isPlatesUnit(ex.weight_unit ?? ex.weightUnit) ? t.workouts.loadPlates : (t.workouts?.weightColumn || "Weight")}
+                                            {weightColumnLabel(ex.weight_unit ?? ex.weightUnit, t)}
                                           </span>
                                           <span className="w-12 shrink-0 text-center sm:w-14">{t.workouts?.repsColumn || "Reps"}</span>
                                           {showRpe && <span className="w-8 shrink-0 text-center sm:w-10">RPE</span>}

@@ -14,7 +14,7 @@ import { NumberField } from "@/components/ui/number-field"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { cn, getLocalISOString } from "@/lib/utils"
-import { formatDecimal, formatLoad, isPlatesUnit, toFiniteNumber, type LoadUnit } from "@/lib/format"
+import { formatDecimal, formatLoad, isPlatesUnit, normalizeLoadUnit, toFiniteNumber, type LoadUnit } from "@/lib/format"
 import { normalizeWorkoutStatus } from "@/lib/workout-status"
 import { format, parseISO, isValid, type Locale } from "date-fns"
 import { enUS as dateFnsEnUS, es as dateFnsEs } from "date-fns/locale"
@@ -71,14 +71,17 @@ function setTableGrid(showEffort: boolean): string {
 }
 
 /**
- * Header of the weight column. A plate-stack load is a plate *count*, not a
- * mass, so calling that column "Peso" while the target line right above reads
- * "20 Placas" is what makes a plates exercise get logged as kilos.
+ * Header of the weight column, labelled with the load unit actually assigned to
+ * the exercise (KG / PLACA / LIBRAS) instead of a generic "Peso". A plate-stack
+ * load is a plate *count*, not a mass, so calling that column "Peso" while the
+ * target line right above reads "20 Placas" is what makes a plates exercise get
+ * logged as kilos; showing the real unit keeps the two rows consistent.
  */
 function weightColumnLabel(exercise: Pick<ApiExercise, "weight_unit" | "weightUnit">, t: TranslationKeys): string {
-  return isPlatesUnit(exercise.weight_unit ?? exercise.weightUnit)
-    ? t.workouts.loadPlates
-    : (t.workouts?.weightColumn || "Weight")
+  const unit = normalizeLoadUnit(exercise.weight_unit ?? exercise.weightUnit)
+  if (unit === "plates") return t.workouts.weightColumnPlates
+  if (unit === "lb") return t.workouts.weightColumnLb
+  return t.workouts.weightColumnKg
 }
 
 interface ApiSetLog {
@@ -602,7 +605,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
         maxDecimals={2}
         min={0}
         placeholder={formatDecimal(exercise.target_weight ?? exercise.targetWeight)}
-        aria-label={weightLabel}
+        aria-label={`${t.workouts.weightColumn}: ${weightLabel}`}
         className="min-w-0 px-1.5 py-1.5 text-center text-sm"
       />
       <NumberField

@@ -1,7 +1,7 @@
 "use client"
 
 import { ArrowLeftRight } from "lucide-react"
-import { isPlatesUnit, type LoadUnit } from "@/lib/format"
+import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -14,8 +14,11 @@ const ACCENT_ACTIVE: Record<LoadUnitAccent, string> = {
   violet: "border-[#a78bfa]/45 bg-[#a78bfa]/10 text-[#a78bfa]",
 }
 
+/** Order the control cycles through on each tap. */
+const UNIT_ORDER: LoadUnit[] = ["kg", "lb", "plates"]
+
 /**
- * Compact `Kg / Plates` flip switch.
+ * Compact `Kg / Lb / Plates` flip switch.
  *
  * It used to get a row of its own under the numeric fields, which pushed the
  * coach note and the rest of the builder down on every exercise. Rendering it
@@ -23,12 +26,11 @@ const ACCENT_ACTIVE: Record<LoadUnitAccent, string> = {
  * applies to; the sibling label slots are stretched to the same height (`h-5`)
  * so the three inputs stay aligned.
  *
- * A single button instead of a two-segment control: the row is only ~56px wide,
- * so aiming at one half of a switch is busywork — tapping anywhere flips the
- * unit. The label always shows the unit the row is in *now* (a switch reports
- * state, not the next action); the arrows are what signal it can be tapped.
- * Legacy `lb` rows have no equivalent here, so they render as `kg` and the tap
- * moves them to `plates`.
+ * A single button instead of a segmented control: the row is only ~56px wide,
+ * so aiming at one segment is busywork — tapping anywhere advances the unit.
+ * The label always shows the unit the row is in *now* (a switch reports state,
+ * not the next action); the arrows are what signal it can be tapped. Each tap
+ * cycles kg -> lb -> plates -> kg so all three stored units are reachable.
  */
 export function LoadUnitToggle({ value, onChange, accent = "cyan", className }: {
   /** Raw `weightUnit` of the row (camelCase key returned by the API). */
@@ -38,8 +40,10 @@ export function LoadUnitToggle({ value, onChange, accent = "cyan", className }: 
   className?: string
 }) {
   const { t } = useT()
-  const isPlates = isPlatesUnit(value)
-  const label = isPlates ? t.workouts.loadPlates : t.workouts.loadKg
+  const unit = normalizeLoadUnit(value)
+  const isPlates = unit === "plates"
+  const label = isPlates ? t.workouts.loadPlates : unit === "lb" ? t.workouts.loadLb : t.workouts.loadKg
+  const nextUnit = UNIT_ORDER[(UNIT_ORDER.indexOf(unit) + 1) % UNIT_ORDER.length]
 
   return (
     <button
@@ -48,7 +52,7 @@ export function LoadUnitToggle({ value, onChange, accent = "cyan", className }: 
       aria-checked={isPlates}
       aria-label={`${t.workouts.loadType}: ${label}`}
       title={`${t.workouts.loadType}: ${label}`}
-      onClick={() => onChange(isPlates ? "kg" : "plates")}
+      onClick={() => onChange(nextUnit)}
       className={cn(
         "inline-flex h-5 min-w-14 max-w-full items-center justify-center gap-1 rounded-md border px-1 text-[9px] font-bold leading-4 transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30",
