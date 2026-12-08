@@ -21,6 +21,7 @@ import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import { groupLabel, linkAccent } from "./exercise-reorder"
 import { WorkoutPrescriptionEditor } from "./workout-prescription-editor"
 import type { PrescriptionExercise } from "@/lib/workout-prescription"
+import { countCompletedSets, isLogCompleted, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import type { ApiTrainee } from "./trainees-view"
 import type { TranslationKeys } from "@/locales/en"
 
@@ -1196,9 +1197,13 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                     const isCardio = !!(ex.is_cardio || ex.isCardio)
                     const showRpe = !!(ex.track_rpe || ex.trackRpe)
                     const showRir = !!(ex.track_rir || ex.trackRir)
-                    const logs = (ex.logs ?? []).slice().sort((a: any, b: any) => (a.set_number ?? a.setNumber ?? 0) - (b.set_number ?? b.setNumber ?? 0))
+                    const logs = ex.logs ?? []
                     const hasLogs = logs.length > 0
-                    const completedLogs = logs.filter((l: any) => l.completed || l.is_completed)
+                    // Rows and progress are counted by set number: two log rows for
+                    // the same set must not add a series or inflate the badge.
+                    const logsBySet = logsBySetNumber(logs)
+                    const rowCount = Math.max(ex.sets ?? 1, maxLoggedSet(logs))
+                    const completedSets = countCompletedSets(logs, rowCount)
 
                     return (
                       <div key={ex.id} className="rounded-xl border border-white/[0.08] bg-[#161b22] overflow-hidden">
@@ -1211,11 +1216,11 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                               {hasLogs && (
                                 <span
                                   className="ml-auto shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums"
-                                  style={completedLogs.length === logs.length
+                                  style={completedSets === rowCount
                                     ? { color: "#00ff88", borderColor: "#00ff8855", backgroundColor: "#00ff8814" }
                                     : { color: "#ffd700", borderColor: "#ffd70055", backgroundColor: "#ffd70014" }}
                                 >
-                                  {completedLogs.length}/{logs.length} done
+                                  {completedSets}/{rowCount} done
                                 </span>
                               )}
                             </div>
@@ -1260,16 +1265,16 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
 
                             {/* Set rows */}
                             <div className="space-y-1">
-                              {logs.map((log: any) => {
-                                const setNum = log.set_number ?? log.setNumber ?? "—"
-                                const isDone = !!(log.completed || log.is_completed)
-                                const weight = log.weight_used ?? log.weightUsed
-                                const reps = log.reps_completed ?? log.repsCompleted
+                              {Array.from({ length: rowCount }, (_, i) => i + 1).map((setNum) => {
+                                const log: any = logsBySet.get(setNum)
+                                const isDone = isLogCompleted(log)
+                                const weight = log?.weight_used ?? log?.weightUsed
+                                const reps = log?.reps_completed ?? log?.repsCompleted
 
-                                const lastVal = lastLogsMap[ex.name]?.[log.set_number ?? log.setNumber ?? 0]
+                                const lastVal = lastLogsMap[ex.name]?.[setNum]
                                 return (
                                   <div
-                                    key={log.id}
+                                    key={setNum}
                                     className={`grid min-w-0 items-center rounded-lg px-2 py-2 text-sm sm:px-3 ${isCardio ? "grid-cols-4" : showRpe || showRir ? "grid-cols-6" : "grid-cols-5"}`}
                                     style={{ backgroundColor: isDone ? "rgba(0,255,136,0.06)" : "rgba(255,255,255,0.03)" }}
                                   >
@@ -1280,13 +1285,13 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                     {isCardio ? (
                                       <>
                                         <span className="truncate text-center text-white">
-                                          {log.duration != null ? `${(log.duration / 60).toFixed(1)}m` : "—"}
+                                          {log?.duration != null ? `${(log.duration / 60).toFixed(1)}m` : "—"}
                                         </span>
                                         <span className="truncate text-center text-white">
-                                          {log.distance != null ? `${log.distance}km` : "—"}
+                                          {log?.distance != null ? `${log.distance}km` : "—"}
                                         </span>
                                         <span className="truncate text-center text-white">
-                                          {log.calories != null ? `${log.calories}` : "—"}
+                                          {log?.calories != null ? `${log.calories}` : "—"}
                                         </span>
                                       </>
                                     ) : (
@@ -1303,17 +1308,17 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                                         {showRpe && (
                                           <span
                                             className="truncate text-center font-bold tabular-nums"
-                                            style={{ color: rpeColor(log.rpe) ?? "#555555" }}
+                                            style={{ color: rpeColor(log?.rpe) ?? "#555555" }}
                                           >
-                                            {formatEffort("rpe", log.rpe)}
+                                            {formatEffort("rpe", log?.rpe)}
                                           </span>
                                         )}
                                         {showRir && (
                                           <span
                                             className="truncate text-center font-bold tabular-nums"
-                                            style={{ color: rirColor(log.rir) ?? "#555555" }}
+                                            style={{ color: rirColor(log?.rir) ?? "#555555" }}
                                           >
-                                            {formatEffort("rir", log.rir)}
+                                            {formatEffort("rir", log?.rir)}
                                           </span>
                                         )}
                                         {!showRpe && !showRir && (
@@ -1342,16 +1347,18 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                       return renderSingle(group.exercise)
                     }
 
-                    // Render Superset
+                    // Render Superset. Rows are counted by set number, so a
+                    // duplicated log row cannot add a round (see `lib/set-logs`).
                     let maxSets = 0
                     let totalCompleted = 0
                     let totalRows = 0
+                    const setLogsByExercise = new Map<number, Map<number, any>>()
                     for (const ex of group.exercises) {
-                      const logs = ex.logs ?? []
-                      const rowCount = Math.max(ex.sets ?? 1, logs.length)
+                      const rowCount = Math.max(ex.sets ?? 1, maxLoggedSet(ex.logs))
+                      setLogsByExercise.set(ex.id, logsBySetNumber(ex.logs))
                       if (rowCount > maxSets) maxSets = rowCount
                       totalRows += rowCount
-                      totalCompleted += logs.filter((l: any) => l.completed || l.is_completed).length
+                      totalCompleted += countCompletedSets(ex.logs, rowCount)
                     }
 
                     // A run of two is a bi-serie (cyan); three or more is a
@@ -1379,8 +1386,7 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                               <div className="space-y-3 relative">
                                 <div className="absolute left-[11px] top-[24px] bottom-[24px] w-[1px]" style={{ backgroundColor: `${accent}33` }} />
                                 {group.exercises.map((ex) => {
-                                  const logs = ex.logs ?? []
-                                  const log = logs.find((l: any) => (l.set_number ?? l.setNumber) === setNum)
+                                  const log = setLogsByExercise.get(ex.id)?.get(setNum)
                                   const isCardio = !!(ex.is_cardio || ex.isCardio)
                                   const showRpe = !!(ex.track_rpe || ex.trackRpe)
                                   const showRir = !!(ex.track_rir || ex.trackRir)

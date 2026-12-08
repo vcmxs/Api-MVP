@@ -697,15 +697,26 @@ exports.updateExercise = async (req, res) => {
  */
 exports.logExerciseSet = async (req, res) => {
     try {
-        if (!(await assertExerciseInPlan(req, res))) return;
-
         // `rir` may carry the failure sentinel (-1): the INTEGER column stores
         // it as-is and returns it unchanged, so it is forwarded without clamping.
         const { setNumber, repsCompleted, weightUsed, weightUnit, notes, rpe, rir, distance, duration, calories, completed } = req.body;
         const { workoutPlanId, exerciseId } = req.params;
 
+        // The set number is the identity of the row (one log per exercise+set),
+        // so it has to be a real series number. Values above `exercise.sets` stay
+        // valid: logging an extra set is a feature, not an error.
+        const setNumberValue = Number(setNumber);
+        if (!Number.isInteger(setNumberValue) || setNumberValue < 1 || setNumberValue > 999) {
+            return res.status(400).json({
+                error: 'Bad Request',
+                message: 'setNumber must be a positive integer (extra sets above the prescription are allowed).'
+            });
+        }
+
+        if (!(await assertExerciseInPlan(req, res))) return;
+
         const log = await Workout.logExerciseSet(workoutPlanId, exerciseId, {
-            setNumber,
+            setNumber: setNumberValue,
             repsCompleted,
             weightUsed,
             weightUnit,

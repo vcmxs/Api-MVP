@@ -34,6 +34,7 @@ import type { AgendaWorkout } from "./workout-row"
 import type { RawNotification } from "@/lib/notifications"
 import { getNotificationTarget } from "@/lib/notification-target"
 import { useLastSessionHistory } from "@/lib/use-last-session-history"
+import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -877,12 +878,16 @@ function SupersetSection({ exercises, index, workoutId, workoutDate, coachId, tr
   let totalCompleted = 0
   let totalRows = 0
 
+  // Rows are counted by set number, never by `logs.length`: a duplicated log row
+  // would otherwise invent a series that does not exist (see `lib/set-logs`).
+  const setLogsByExercise = new Map<number, Map<number, ApiSetLog>>()
+
   for (const ex of exercises) {
-    const logs = ex.logs ?? []
-    const rowCount = Math.max(ex.sets ?? 1, logs.length)
+    const rowCount = Math.max(ex.sets ?? 1, maxLoggedSet(ex.logs))
+    setLogsByExercise.set(ex.id, logsBySetNumber(ex.logs))
     if (rowCount > maxSets) maxSets = rowCount
     totalRows += rowCount
-    totalCompleted += logs.filter(l => l.completed || l.is_completed).length
+    totalCompleted += countCompletedSets(ex.logs, rowCount)
   }
 
   // A run of two is a bi-serie (cyan); three or more is a superset (red), and
@@ -909,8 +914,7 @@ function SupersetSection({ exercises, index, workoutId, workoutDate, coachId, tr
             <div className="space-y-3 relative">
               <div className="absolute left-[11px] top-[24px] bottom-[24px] w-[1px]" style={{ backgroundColor: `${accent}33` }} />
               {exercises.map((ex) => {
-                const logs = ex.logs ?? []
-                const log = logs.find(l => (l.set_number ?? l.setNumber) === setNum)
+                const log = setLogsByExercise.get(ex.id)?.get(setNum)
                 return (
                   <SupersetRowWrapper
                     key={ex.id}
@@ -946,11 +950,11 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
   onRefresh: () => void
   readOnly?: boolean
 }) {
-  const logs = (exercise.logs ?? []).slice().sort(
-    (a, b) => (a.set_number ?? a.setNumber ?? 0) - (b.set_number ?? b.setNumber ?? 0)
-  )
-  const rowCount = Math.max(exercise.sets ?? 1, logs.length)
-  const completedCount = logs.filter(l => l.completed || l.is_completed).length
+  // One row per set number. A duplicated log row (two rows for set 3) collapses
+  // into the set it belongs to instead of adding an empty fourth series.
+  const logsBySet = logsBySetNumber(exercise.logs)
+  const rowCount = Math.max(exercise.sets ?? 1, maxLoggedSet(exercise.logs))
+  const completedCount = countCompletedSets(exercise.logs, rowCount)
   const targetWeight = exercise.target_weight ?? exercise.targetWeight
   const isCardio = !!(exercise.is_cardio || exercise.isCardio)
   const lastHistory = useLastSessionHistory(exercise.name, workoutDate, traineeId)
@@ -1010,7 +1014,7 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
       {/* Set rows */}
       <div className="space-y-1 px-1 pb-2">
         {Array.from({ length: rowCount }, (_, i) => i + 1).map((setNum) => {
-          const log = logs.find(l => (l.set_number ?? l.setNumber) === setNum)
+          const log = logsBySet.get(setNum)
           if (isCardio) {
             // Cardio: read-only display for now
             const isDone = !!(log?.completed || log?.is_completed)
@@ -1100,15 +1104,16 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   const handleComplete = async () => {
     if (!workout || !rawDetail) return
 
-    // Count incomplete sets across all exercises
+    // Count incomplete sets across all exercises. One ticked set counts once,
+    // however many duplicate log rows it left behind, and extra sets beyond the
+    // prescription never push the count past what the plan asked for.
     const exercises = rawDetail.exercises ?? []
     let totalSets = 0
     let completedSets = 0
     exercises.forEach(ex => {
       const setCount = ex.sets ?? 1
       totalSets += setCount
-      const logs = ex.logs ?? []
-      completedSets += logs.filter(l => l.completed || l.is_completed).length
+      completedSets += countCompletedSets(ex.logs, setCount)
     })
     const incompleteSets = totalSets - completedSets
 

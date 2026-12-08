@@ -688,19 +688,43 @@ class Workout {
     }
 
     /**
-     * Log exercise set
+     * Log exercise set — one row per `(exercise_id, set_number)`.
+     *
+     * Re-posting a set that already has a row (a double tap on the tick button,
+     * an offline queue replaying a request it already sent) updates that row
+     * instead of appending a second one. Two log rows for the same set number
+     * used to render as an extra empty numbered series in every set table,
+     * because those tables size themselves with `max(sets, logs.length)`.
+     *
+     * `exercise_logs` deliberately has no unique index for that pair — a seed/QA
+     * fixture reuses one exercise row across many sessions — so the
+     * check-then-write lives here, inside a transaction that locks the exercise
+     * row: concurrent requests serialise on the lock and the second one sees the
+     * row the first one just wrote.
+     *
+     * `workoutPlanId` is unused: `exercise_logs` has no plan column, and the
+     * controller already proved the exercise belongs to that plan.
      */
     static async logExerciseSet(workoutPlanId, exerciseId, logData) {
-        // Note: workoutPlanId is passed but not used in INSERT if column doesn't exist
-        // We removed logged_at and workout_plan_id to match likely schema
+        const client = await pool.connect();
 
-        const result = await pool.query(
-            `INSERT INTO exercise_logs (exercise_id, set_number, reps_completed, weight_used, weight_unit, notes, rpe, rir, distance, duration, calories, completed)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-       RETURNING *`,
-            [
-                exerciseId,
-                logData.setNumber,
+        try {
+            await client.query('BEGIN');
+
+            // Serialise every log of this exercise. The controller checked that
+            // the row exists; a vanished exercise now fails on the INSERT's
+            // foreign key instead of silently writing an orphan log.
+            await client.query('SELECT id FROM exercises WHERE id = $1 FOR UPDATE', [exerciseId]);
+
+            const existing = await client.query(
+                `SELECT id FROM exercise_logs
+                  WHERE exercise_id = $1 AND set_number = $2
+                  ORDER BY id DESC
+                  LIMIT 1`,
+                [exerciseId, logData.setNumber]
+            );
+
+            const values = [
                 logData.repsCompleted,
                 logData.weightUsed,
                 logData.weightUnit || 'kg',
@@ -711,10 +735,46 @@ class Workout {
                 logData.duration || null,
                 logData.calories || null,
                 logData.completed !== undefined ? logData.completed : true
-            ]
-        );
+            ];
 
-        return result.rows[0];
+            let result;
+            if (existing.rows.length > 0) {
+                // Same values the INSERT would have written. `completed_at` is
+                // left untouched: it records the first completion of the set.
+                result = await client.query(
+                    `UPDATE exercise_logs
+                        SET reps_completed = $1,
+                            weight_used = $2,
+                            weight_unit = $3,
+                            notes = $4,
+                            rpe = $5,
+                            rir = $6,
+                            distance = $7,
+                            duration = $8,
+                            calories = $9,
+                            completed = $10
+                      WHERE id = $11
+                      RETURNING *`,
+                    [...values, existing.rows[0].id]
+                );
+            } else {
+                result = await client.query(
+                    `INSERT INTO exercise_logs (exercise_id, set_number, reps_completed, weight_used, weight_unit, notes, rpe, rir, distance, duration, calories, completed)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                     RETURNING *`,
+                    [exerciseId, logData.setNumber, ...values]
+                );
+            }
+
+            await client.query('COMMIT');
+
+            return result.rows[0];
+        } catch (err) {
+            await client.query('ROLLBACK');
+            throw err;
+        } finally {
+            client.release();
+        }
     }
 
     /**

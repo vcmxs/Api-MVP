@@ -51,6 +51,8 @@ User confirmed mobile and web share the Railway database. Railway is the canonic
   - `frontend/components/dashboard/progression-analysis.tsx` defaults `initialRangeMode` to `"range"` (trailing 30 days) so a fresh month still plots history, re-anchors month/year to the newest set when rows arrive asynchronously, disables the next arrow via `isCurrentPeriod`, and shows a "Ver los últimos 30 días" button in the empty state whenever the visible window is not already that preset. Manual picks clear the pinned point; presets are compared by `start`/`end` timestamps for `aria-pressed`.
   - `progressionView.rangeCustom`, `rangeLast30`, `rangeLast90`, `rangePickRange`, `rangeHint`, `pickMonth`, `pickYear` and `jumpToLast30` were added to both locales.
   - No API or DB change: the filter is applied client-side to the set-level rows the panel already receives. No new dependency either (`react-day-picker` 9.13.2 and `date-fns` 4.1.0 were already in use). Verified `npx tsc --noEmit` and `npx next build` clean, plus a scripted check against the staging 27-set payload (last 30 days → 9 sessions, December → 1, shift round-trips, day/week/month bucket thresholds, 23:59:59 excluded vs 00:00 included, reversed and single-day ranges). Note `npx eslint` cannot run in this repo — there is no `eslint.config.*` and ESLint 10 refuses to start (pre-existing, unrelated to this change).
+- **Phantom empty set when the last set is ticked off (2026-12-07).** Ticking the last prescribed set grew the set table by an empty numbered row (badge `4/4` on a 3-set exercise) and unticking removed it. Two `exercise_logs` rows shared the same `(exercise_id, set_number)`: `models/Workout.js#logExerciseSet` blind-INSERTed, and the mobile ✓ button can post the same set twice. The API now upserts inside a transaction that locks the exercise row (no migration, no unique index — the QA fixture reuses one exercise row across sessions), and `frontend/lib/set-logs.ts` (new) is the single way the web reads logs, so every set table sizes itself with `max(sets, maxLoggedSet(logs))` and counts progress by distinct set number. Mobile still needs its half; see *Phantom empty set: one log row per (exercise, set)* at the end of this file.
+
 
 
 
@@ -1125,4 +1127,94 @@ the card but stays empty. Check the unit on mixed kg/lb data and that Recent Log
 list the full history, in both locales.
 
 **Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
+
+
+## Phantom empty set: one log row per (exercise, set) (2026-12-07)
+
+**Reported.** Ticking off the last prescribed set of an exercise made the set table grow an extra,
+empty numbered row (a `4` under a 3-set prescription) and the progress badge read `4/4`; unticking it
+removed the row again. It came back with the session after a reload and only hit some exercises.
+
+**Root cause.** Those exercises had two `exercise_logs` rows with the same `(exercise_id,
+set_number)`. `models/Workout.js#logExerciseSet` INSERTed unconditionally on every `POST
+/workout-plans/:id/exercises/:exerciseId/logs`, and the mobile session screen posts the same set
+twice: the ✓ button has no `saving` guard in `SetRow.handleLog`, and `handleLogSet` dedupes against a
+React Query cache snapshot that is already stale. A double tap — or the offline queue replaying
+`ADD_SET` + `LOG_SET` — stored the set twice. Nothing *read* the rows wrong: every set table sized
+itself with `rowCount = Math.max(sets, logs.length)` (`workouts-view.tsx`,
+`trainee-detail.tsx`, mobile `WorkoutDetailScreen.js`), so the duplicate **count** invented a series
+that no log backed. That is why the ghosts were invisible in the data (46 logs, none with
+`set_number > sets`, `reps_completed = 0` or `completed = false`) and only appeared in the render.
+
+**Backend (`models/Workout.js`, `controllers/workout.controller.js`).** `logExerciseSet` is now an
+idempotent upsert inside one transaction: `BEGIN` → `SELECT id FROM exercises WHERE id = $1 FOR
+UPDATE` (serialises concurrent posts of the same exercise) → `SELECT id FROM exercise_logs WHERE
+exercise_id = $1 AND set_number = $2 ORDER BY id DESC LIMIT 1` → `UPDATE` that row (leaving
+`completed_at` alone, it belongs to the first completion) or `INSERT` a new one → `COMMIT` /
+`ROLLBACK`. The row shape it returns is unchanged, so the controller payload and the
+`coop_set_logged` broadcast keep working. The controller now rejects a `setNumber` that is not a
+positive integer with 400 *before* touching the database; values above `exercise.sets` stay legal,
+because logging an extra set is a feature.
+
+**No migration, and no `UNIQUE (exercise_id, set_number)` on purpose.** The seeded QA fixture
+`SENTADILLA QA PROGRESIÓN` (plan 63) logs the same sets of one `exercises` row across 9 sessions, so a
+unique index would reject every re-run of that fixture. The row lock gives the same guarantee for the
+only case that matters — two requests racing for the same exercise — without touching the schema.
+
+**Web (`frontend/lib/set-logs.ts` (new) + three consumers).** The new module is the single way the web
+reads `exercise_logs`: `logSetNumber`, `isLogCompleted`, `logsBySetNumber` (one entry per set number,
+newest `id` wins), `maxLoggedSet` (0 when empty), `loggedSetNumbers` and `countCompletedSets(logs,
+cap)`.
+
+- `workouts-view.tsx`: `ExerciseSetSection` and `SupersetSection` size their tables with
+  `Math.max(sets ?? 1, maxLoggedSet(logs))` and look rows up in `logsBySetNumber`, so a duplicate set
+  collapses into its own series instead of adding a row. `completedCount` / `totalCompleted` come
+  from `countCompletedSets(logs, rowCount)`, capped at the rendered rows.
+- `workouts-view.tsx#handleComplete`: the "incomplete sets" warning counts distinct completed sets
+  capped at `ex.sets` instead of raw rows (`4/4` on a 3-set exercise used to open the dialog with a
+  negative count).
+- `trainee-detail.tsx`: the read-only table renders `1..rowCount` and pulls each row from the map
+  (`logs.map` emitted one row per *log*, so a duplicate printed the same set twice), and the superset
+  rounds plus both badges use the same helper.
+- `lib/workout-prescription.ts#countLoggedSets`: `total`/`completed` are distinct set numbers, so the
+  editor's "N sets logged" label and the trim warning agree with the tables. `maxSet` is unchanged,
+  which keeps `findDroppedLogSets` behaving exactly as before.
+
+**Mobile follow-up (pending, `..\Dupla-mobile`).** The API half already protects the data, but the app
+can still double-post and still sizes its table by row count. Five changes in
+`src/screens/WorkoutDetailScreen.js` + `src/hooks/useOfflineSync.js`:
+
+1. `SetRow.handleLog` (≈L64-96) and its ✓ button (≈L250-253) need a `saving` state plus `disabled`,
+   so a double tap cannot fire two POSTs.
+2. `handleLogSet` (≈L544-593) should dedupe by `setNumber` against the cache *after*
+   `invalidateQueries`, not against the stale snapshot it read on mount.
+3. `rowCount` (≈L1051) should be `Math.max(sets + additional, max(log.set_number))`, and
+   `handleAddSet` (≈L417) should use the max `set_number` + 1 instead of `currentLogs.length + 1`.
+4. `useOfflineSync.js` / `utils/offlineSync.js` should collapse a queued `ADD_SET` + `LOG_SET` for the
+   same `exerciseId` + `setNumber`.
+5. `completed: false` placeholder rows created by "+ Agregar serie" may stay, but they must never count
+   as done nor inflate `rowCount`.
+
+**Validation run.** `node --check models/Workout.js` and `node --check
+controllers/workout.controller.js` clean; `cd frontend && node_modules\.bin\tsc.cmd --noEmit` clean. A
+throwaway assertion script over the compiled `lib/set-logs.ts` verified the duplicate case (3 rows for
+4 logs, newest id wins), the extra-set case, camelCase/`is_completed`, id-less duplicates (last row
+wins), rows without a set number and empty input. A second script replayed the new SQL against the
+Railway database inside a `BEGIN … ROLLBACK` on the QA exercise: two posts of set 999 produced **one**
+row and the second post updated it (`8 reps @ 55kg`), so nothing was written. No lint run — this repo
+has no ESLint dependency.
+
+**Pending browser QA.** Open a session whose exercise has a duplicated set (or post the same set twice
+with DevTools) and confirm: the table shows exactly `sets` rows with the last one ticked and the badge
+at `3/3`; unticking removes only the tick; the "complete workout" dialog counts only the genuinely
+missing sets; the coach's trainee detail shows one row per set; the routine editor's "N sets logged"
+matches the tables. Worth re-testing on a superset too.
+
+**Deploy.** Push to `main` redeploys Railway and Vercel as usual; no migration and no backfill. The
+duplicate rows already in the database need no cleanup — they collapse into one row on read, and the
+next post of that set updates the newest of them.
+
+
+
+
 

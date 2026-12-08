@@ -1,5 +1,6 @@
 import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
 import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
+import { isLogCompleted, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 
 /**
  * Shared prescription editing model.
@@ -204,22 +205,27 @@ export function newDraftExercise(
   }
 }
 
-/** Logged-set summary of one exercise: used by the badge and the trim warning. */
+/**
+ * Logged-set summary of one exercise: used by the badge and the trim warning.
+ *
+ * Counted by set number, never by log row: `exercise_logs` can hold two rows for
+ * the same set (an older double POST), and those must not be reported as two
+ * logged sets or hide the fact that the set count matches the prescription.
+ */
 export function countLoggedSets(logs: PrescriptionLog[] | undefined): {
-  /** Rows in `exercise_logs` (completed or not). */
+  /** Distinct sets logged (completed or not). */
   total: number
   /** Sets the trainee already ticked off. */
   completed: number
   /** Highest `set_number` present, i.e. the lowest `sets` that keeps every row. */
   maxSet: number
 } {
+  const bySet = logsBySetNumber(logs)
   let completed = 0
-  let maxSet = 0
-  for (const log of logs ?? []) {
-    if (log.completed || log.is_completed) completed++
-    maxSet = Math.max(maxSet, Number(log.set_number ?? log.setNumber ?? 0) || 0)
+  for (const log of bySet.values()) {
+    if (isLogCompleted(log)) completed++
   }
-  return { total: logs?.length ?? 0, completed, maxSet }
+  return { total: bySet.size, completed, maxSet: maxLoggedSet(logs) }
 }
 
 /** The only fields the loss check needs from a draft row. */
