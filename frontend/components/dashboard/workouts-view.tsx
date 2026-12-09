@@ -219,6 +219,9 @@ function apiToDisplay(w: ApiWorkout, currentUserId?: number): DisplayWorkout {
  * scoped to exactly those rows (`coach_trainee` for coaches, own plans for a
  * trainee, plus a coach's own routine since `trainee_id = coach_id`), so the
  * fetch always has authorization to succeed.
+ *
+ * `ownerId` is what makes the sheet open a trainee's routine as a *review*: the
+ * coach reads it first and only writes after pressing *Registrar series* there.
  */
 export function displayWorkoutFromAgenda(workout: AgendaWorkout): DisplayWorkout {
   const status = normalizeWorkoutStatus(workout.status)
@@ -1111,12 +1114,19 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
 
 // ── Workout Detail Sheet ──────────────────────────────────────────────────
 
-export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdated }: {
+export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdated, openInLogMode = false }: {
   workout: DisplayWorkout | null
   open: boolean
   onOpenChange: (v: boolean) => void
-  /** The plan was edited: the caller should refetch its list/agenda. */
+  /** The plan was edited or completed: the caller should refetch its list/agenda. */
   onWorkoutUpdated?: (id: number) => void
+  /**
+   * The caller already asked to *write* (Alumnos → rutina → Registrar series), so
+   * the sheet skips the read-only review and opens ready to log. Everybody else
+   * gets the review first and asks for it with this sheet's own *Registrar series*
+   * button — see `reviewMode` below.
+   */
+  openInLogMode?: boolean
 }) {
   const { t } = useT()
   const dateLocale = useDateLocale()
@@ -1128,6 +1138,10 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // In-place edit mode: the exercise list turns into `WorkoutPrescriptionEditor`,
   // which drafts locally and PUTs the whole prescription on save.
   const [editing, setEditing] = useState(false)
+  // The plan the viewer explicitly asked to write in (`Registrar series`). Reading
+  // is the default for somebody else's routine, so this is what turns the same
+  // sheet from review into logging — no second layer on top of the first.
+  const [loggingWorkoutId, setLoggingWorkoutId] = useState<number | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   // Scroll progress (0 → 1 over the first 72px) is written straight into a CSS
@@ -1159,7 +1173,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   }, [])
 
   useEffect(() => {
-    if (!open || !workout) { setRawDetail(null); setLoadFailed(false); setEditing(false); return }
+    if (!open || !workout) { setRawDetail(null); setLoadFailed(false); setEditing(false); setLoggingWorkoutId(null); return }
     fetchDetail(workout.id)
   }, [open, workout?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1206,6 +1220,9 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
         body: JSON.stringify({ overallNotes: "Completed via Web App", rating: 5 }),
       })
       fetchDetail(workout.id)
+      // The caller's row/agenda pill has to stop saying Pending now, not when the
+      // sheet closes — completing is the one write that changes its status.
+      onWorkoutUpdated?.(workout.id)
     } catch (e) {
       alert(e instanceof Error ? e.message : t.workouts.completeError)
     } finally {
@@ -1248,6 +1265,17 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // sets get mistyped and a session can be filled in after the fact — only
   // deleting the plan is closed (the API answers 409 there).
   const canWriteSession = !loading && !loadFailed && (isSessionOwner || me?.role === "coach")
+  // Opening a routine is reading it; writing it is an explicit step. A coach
+  // looking at somebody else's session (agenda, routine list, notification) lands
+  // on the read-only tables and the header offers *Registrar series*, which flips
+  // the same sheet into logging. Your own session — and any caller that already
+  // asked for the writer (`openInLogMode`, e.g. Alumnos → Registrar series) — goes
+  // straight to logging. This is why the coach no longer gets a second sheet
+  // stacked on top of the review: there is only ever one.
+  const reviewMode = canWriteSession && !isSessionOwner && !openInLogMode && loggingWorkoutId !== workout.id
+  // Everything that writes — set rows, effort pickers, the complete button —
+  // hangs off this instead of `canWriteSession`.
+  const canLogSets = canWriteSession && !reviewMode
   // Whose routine is open. The detail carries the names — a coach opening a
   // trainee's session from the agenda or a notification only has the plan id —
   // and the agenda row already knows `traineeName`, so it stands in until the
@@ -1261,8 +1289,9 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   const headerTitle = showOwnerInHeader ? String(ownerName) : headerName
   const ownerLabel = isSessionOwner ? t.workouts.yourRoutine : null
   // While the plan is loading `rawDetail` is unknown, so the button stays hidden
-  // rather than flashing for a coach and then disappearing.
-  const showCompleteButton = !loading && !loadFailed && !isCompleted && canWriteSession
+  // rather than flashing for a coach and then disappearing. Same reason it is
+  // absent while the sheet is only being read.
+  const showCompleteButton = !loading && !loadFailed && !isCompleted && canLogSets
   // Single source for the log rows / exercise history below.
   const workoutDateISO = getLocalISOString(headerDate ?? new Date())
   const exercises = (rawDetail?.exercises ?? [])
@@ -1383,6 +1412,20 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
             )}
             {/* Coaches can retune anyone's prescription; the session owner can
                 retune their own. Mirrors what PUT /workout-plans/:id allows. */}
+            {/* Somebody else's routine opens read-only; this is the one step that
+                turns the same sheet into the session the coach writes. Replaces
+                the old stack of review sheet + second writer sheet. */}
+            {reviewMode && (
+              <button
+                type="button"
+                onClick={() => setLoggingWorkoutId(workout.id)}
+                title={t.workouts.logSets}
+                className="ml-auto flex items-center gap-1.5 rounded-full border border-[#00ffff]/40 bg-[#00ffff]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#00ffff] transition-colors hover:bg-[#00ffff]/20"
+              >
+                <Dumbbell className="h-3 w-3" />
+                {t.workouts.logSets}
+              </button>
+            )}
             {canEditWorkout && !editing && (
               <button
                 type="button"
@@ -1393,7 +1436,11 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                   setEditing(true)
                 }}
                 title={t.workouts.editWorkoutTitle}
-                className="ml-auto flex items-center gap-1.5 rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]"
+                className={cn(
+                  "flex items-center gap-1.5 rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]",
+                  // Whichever of the two actions comes first pushes the group right.
+                  !reviewMode && "ml-auto",
+                )}
               >
                 <Pencil className="h-3 w-3" />
                 {t.workouts.editWorkoutTitle}
@@ -1402,7 +1449,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
           </div>
           {/* A coach writing a trainee's session: say it plainly, once, above the
               content, so the numbers below are never read as the coach's own. */}
-          {!isSessionOwner && canWriteSession && (
+          {!isSessionOwner && canLogSets && (
             <p className="flex items-start gap-2 border-t border-white/[0.04] bg-[#ffd700]/[0.06] px-4 py-2.5 text-[11px] leading-snug text-[#ffd700] sm:px-6">
               <Users className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{t.workouts.loggingForTrainee.replace("{name}", String(ownerName ?? ""))}</span>
@@ -1478,7 +1525,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                         coachId={rawDetail?.coach_id ?? rawDetail?.coachId}
                         traineeId={rawDetail?.trainee_id ?? rawDetail?.traineeId}
                         onRefresh={() => fetchDetail(workout.id, true)}
-                        readOnly={!canWriteSession}
+                        readOnly={!canLogSets}
                       />
                     )
                   } else {
@@ -1492,7 +1539,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                         coachId={rawDetail?.coach_id ?? rawDetail?.coachId}
                         traineeId={rawDetail?.trainee_id ?? rawDetail?.traineeId}
                         onRefresh={() => fetchDetail(workout.id, true)}
-                        readOnly={!canWriteSession}
+                        readOnly={!canLogSets}
                       />
                     )
                   }
@@ -2175,7 +2222,17 @@ export function WorkoutsView() {
       )}
 
       {/* Panels / Modals */}
-      <WorkoutDetailSheet workout={detailWorkout} open={!!detailWorkout} onOpenChange={(v) => { if (!v) setDetailWorkout(null) }} onWorkoutUpdated={fetchWorkouts} />
+      <WorkoutDetailSheet
+        workout={detailWorkout}
+        open={!!detailWorkout}
+        onOpenChange={(v) => {
+          if (v) return
+          setDetailWorkout(null)
+          // Sets logged inside the sheet change the card's status and progress.
+          void fetchWorkouts()
+        }}
+        onWorkoutUpdated={fetchWorkouts}
+      />
       <WorkoutBuilderSheet open={builderOpen} onOpenChange={setBuilderOpen} onSave={handleCreate} saving={saving} />
       <AssignWorkoutModal open={assignModalOpen} onOpenChange={(v) => { setAssignModalOpen(v); if (!v) setAssigningWorkoutId(null) }} preselectedTemplateId={assigningWorkoutId ?? undefined} />
     </div>

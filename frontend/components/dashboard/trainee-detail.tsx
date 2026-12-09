@@ -489,6 +489,18 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
     }
   }
 
+  // Reopen the routine review with the sets it has *now*. `refreshWorkoutDetail`
+  // cannot do this: it only updates a sheet that is already open, and this one is
+  // closed on purpose while the coach writes in the session sheet.
+  const reopenRoutineSheet = async (workoutId: number) => {
+    try {
+      const full = await apiFetch<ApiWorkout>(`/workout-plans/${workoutId}`)
+      setDetailWorkout(full)
+    } catch {
+      // The plan changed underneath (deleted, access lost): stay on the list.
+    }
+  }
+
   // The in-place editor saved: exit edit mode, refresh the list and the open
   // sheet, and report the sets the save had to drop.
   const handlePrescriptionSaved = async (deletedLogs: number) => {
@@ -1155,10 +1167,17 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                 {isCoachView && (
                   <div className={cn("ml-auto flex items-center gap-2", editingWorkout && "hidden")}>
                     {/* Opens the session sheet: the coach logs the trainee's sets
-                        and completes the day there, on the trainee's behalf. */}
+                        and completes the day there, on the trainee's behalf. One
+                        sheet at a time — this review stays read-only, so leaving it
+                        open behind the writer is what used to age it: closing the
+                        writer revealed the logs it had before the sets were ticked. */}
                     <button
                       type="button"
-                      onClick={() => setSessionWorkout(toSessionWorkout(detailWorkout, trainee))}
+                      onClick={() => {
+                        setDetailWorkout(null)
+                        setEditingWorkout(false)
+                        setSessionWorkout(toSessionWorkout(detailWorkout, trainee))
+                      }}
                       title={t.traineeDetail.logSets}
                       aria-label={t.traineeDetail.logSets}
                       className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] px-2.5 text-xs font-medium text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]"
@@ -1532,11 +1551,22 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
       {/* The session sheet the trainee logs sets in, opened here so the coach can
           fill a day in on their behalf. It fetches the plan (and its logs) itself,
           so passing the header fields is enough; the two callbacks keep the plan
-          and the workout list behind it in sync. */}
+          and the workout list behind it in sync. `openInLogMode` because the coach
+          already asked for the writer with the review sheet's button. */}
       <WorkoutDetailSheet
         workout={sessionWorkout}
         open={sessionWorkout !== null}
-        onOpenChange={(open) => { if (!open) setSessionWorkout(null) }}
+        openInLogMode
+        onOpenChange={(open) => {
+          if (open) return
+          const workoutId = sessionWorkout?.id
+          setSessionWorkout(null)
+          if (workoutId == null) return
+          // Back to the routine the coach came from, with the sets it now has:
+          // the review sheet was closed before writing, so nothing of it is stale.
+          void reloadWorkouts()
+          void reopenRoutineSheet(workoutId)
+        }}
         onWorkoutUpdated={(workoutId) => {
           void refreshWorkoutDetail(workoutId)
           void reloadWorkouts()

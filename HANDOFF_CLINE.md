@@ -1436,8 +1436,9 @@ is not the same as correcting it). The trust boundary is now "who has a relation
   rows, *Anterior* column, effort pickers and Complete button instead of a second read-only renderer.
   `toSessionWorkout()` adapts the trainee's `ApiWorkout` to `DisplayWorkout` with the **trainee** as
   `ownerId`/`ownerName`, and `onWorkoutUpdated` refreshes both the open plan and the list behind it.
-  Both sheets are Radix dialogs, so the nested layer stacks correctly (this is why the earlier
-  delete-confirmation had to become a `Dialog`, see the comment above it).
+  Since the follow-up below it closes this review sheet **before** mounting the writer, only one sheet
+  is ever on screen (the earlier `deleteWorkoutTarget` confirmation still had to become a `Dialog`
+  because it is opened from inside this sheet, see the comment above it).
 - `trainee-detail`'s own set tables stay read-only: they are the review surface, the session sheet is
   the logging surface. The header row now wraps (`flex-wrap`) to fit the extra button.
 
@@ -1479,6 +1480,71 @@ the trainee gets when logging late — deliberately not done here.
 owner-only assumptions in `WorkoutDetailScreen.js`, and render the new notification type.
 
 **Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
+
+## Review first, write on request (2026-12-09, follow-up)
+
+**Reported.** Two symptoms, one cause. (a) From Inicio → *Rutinas de hoy*, tapping a trainee's row dropped
+the coach **straight into logging mode** — the same plan opened *read-only + Registrar series* in Alumnos,
+so one routine behaved two ways. (b) After filling that routine in and closing the writer, the sheet
+underneath still showed the sets it had **before** the coach ticked them.
+
+**Cause.** The Alumnos flow mounted `WorkoutDetailSheet` as a *nested* Radix layer on top of the
+`trainee-detail` review sheet, so the parent was never closed and never re-rendered — it kept the copy of
+the plan it had fetched when it opened. And `workouts-view` only called `onWorkoutUpdated` on prescription
+edits, never on *complete*, so the hosts behind the sheet kept their old status pills.
+
+**Agreed behaviour now — reading is the default, writing is a button.** No new component, no second
+renderer:
+
+| Where | Whose routine | Opens as |
+| --- | --- | --- |
+| Inicio → *Rutinas de hoy* | the coach's own | logging (unchanged) |
+| Inicio → *Rutinas de hoy* | a trainee's | **review** → *Registrar series* → logging |
+| Rutinas (list card) | own | logging (unchanged) |
+| Rutinas (list card) | a trainee's | **review** → *Registrar series* → logging |
+| Notification (`workout_assigned` / `workout_completed`) | a trainee's | **review** → *Registrar series* → logging |
+| Alumnos → rutina → *Registrar series* | a trainee's | logging, directly (`openInLogMode`) |
+| Anywhere | the signed-in trainee's own | logging (unchanged) |
+| Anywhere | someone the API will not let write (e.g. admin) | read-only, *Solo lectura* chip |
+
+**`frontend/components/dashboard/workouts-view.tsx`.** `WorkoutDetailSheet` gained an optional
+`openInLogMode` prop and a `loggingWorkoutId` state — the plan the viewer explicitly asked to write in,
+cleared whenever the sheet closes. `reviewMode = canWriteSession && !isSessionOwner && !openInLogMode &&
+loggingWorkoutId !== workout.id` is what the header's new cyan *Registrar series* chip
+(`t.workouts.logSets`, `Dumbbell`) renders on; `canLogSets = canWriteSession && !reviewMode` now feeds
+`readOnly` on both set tables, the yellow `loggingForTrainee` banner and `showCompleteButton`, so the
+same sheet flips from static rows to inputs in place instead of stacking a second one. The *Edit* button
+and the new chip share the `ml-auto` slot (whichever is rendered first pushes the group right).
+`handleComplete` now also fires `onWorkoutUpdated`, so a host row stops saying *Pendiente* the moment the
+session is completed — deliberately **not** on every per-set tick, which would mean one host GET per
+click. The *Rutinas* tab also refetches when the sheet closes (sets logged without completing change the
+card's progress).
+
+**`frontend/components/dashboard/trainee-detail.tsx`.** *Registrar series* now clears `detailWorkout`
+**before** mounting the session sheet with `openInLogMode`: one sheet at a time, so there is no stale copy
+to come back to. Closing the writer runs `reloadWorkouts()` (the list behind it) and the new
+`reopenRoutineSheet(id)` (`GET /workout-plans/:id` → `setDetailWorkout`), which reopens the routine with
+the sets it has *now*. `refreshWorkoutDetail()` could not be reused: it only patches the sheet when
+`current?.id` already matches, and `current` is `null` at that point by design.
+
+**Locales.** `workouts.logSets` = `Log sets` / `Registrar series` in `en.ts` / `es.ts`. The *View only*
+chip stays for people the API will not let write at all — review mode shows the button instead, because
+it does have a way forward.
+
+**No API, schema or payload change.** Nothing on the server distinguishes "reviewing" from "logging":
+`isSessionWriter` already allowed the write; this only stops the UI from offering it before the coach asks.
+
+**Validation.** `cd frontend && npx tsc --noEmit` clean; `npm run build` (Next 16.2.0, Turbopack)
+`✓ Compiled successfully`, TypeScript clean, all 16 routes prerendered, exit code 0.
+
+**Pending browser QA.** Inicio → trainee row: read-only tables plus *Registrar series*, no Complete button
+→ click it: inputs, yellow banner, *Completar por {nombre}* → complete → close → agenda shows
+`COMPLETADA`. The coach's own routine and the trainee's own routine still open ready to log. Alumnos →
+*Registrar series* → log a set → close → the review reopens showing that set. *Eliminar* still hidden on a
+completed routine.
+
+**Mobile.** Not touched and not affected (web-only mode); the outstanding mobile work is still the
+2026-12-09 entry in `WEB_TO_MOBILE.md`.
 
 
 

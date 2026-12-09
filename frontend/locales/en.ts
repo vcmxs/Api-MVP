@@ -447,6 +447,7 @@ const en = {
     confirmCompleteForTrainee: "You are completing {name}'s session. The set log will be saved as theirs and they will be notified. Continue?",
     viewOnly: "View only",
     viewOnlyHint: "Only the trainee this session belongs to or their coach can log sets or complete it.",
+    logSets: "Log sets",
     loggingForTrainee: "You are filling in {name}'s session. What you log counts as their training.",
     yourRoutine: "Your routine",
     confirmEditCompleted: "This session is already completed. Editing the prescription changes what was recorded — the set logs stay as they are. Continue?",

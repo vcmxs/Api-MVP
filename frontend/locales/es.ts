@@ -449,6 +449,7 @@ const es: TranslationKeys = {
     confirmCompleteForTrainee: "Vas a completar la sesión de {name}. Las series quedarán guardadas como suyas y se le avisará. ¿Continuar?",
     viewOnly: "Solo lectura",
     viewOnlyHint: "Solo el alumno al que pertenece esta sesión o su entrenador pueden registrar series o completarla.",
+    logSets: "Registrar series",
     loggingForTrainee: "Estás rellenando la sesión de {name}. Lo que registres cuenta como su entrenamiento.",
     yourRoutine: "Tu rutina",
     confirmEditCompleted: "Esta sesión ya está completada. Editar la prescripción cambia lo que quedó registrado — las series se mantienen tal cual. ¿Continuar?",
