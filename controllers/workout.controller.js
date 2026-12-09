@@ -636,7 +636,7 @@ const notifyOnCompletion = async (workoutId, actor) => {
 
         // The trainee wrote it: the coach hears about it, as before.
         const params = JSON.stringify({
-            name: nameOf(workout.trainee_id) || 'Trainee',
+            name: nameOf(workout.trainee_id) || 'Client',
             workoutName: workout.name
         });
 

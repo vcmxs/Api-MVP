@@ -51,7 +51,7 @@ function tierLabel(tier?: string) {
 
 const roleLabels: Record<string, string> = {
   coach: "Entrenador",
-  trainee: "Alumno",
+  trainee: "Cliente",
   admin: "Admin",
 }
 
@@ -379,7 +379,7 @@ export function AdminUsersView() {
                   </div>
 
                   <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-6">
-                    <h4 className="mb-4 text-lg font-bold text-white">Alumnos asignados ({details.traineeCount || 0})</h4>
+                    <h4 className="mb-4 text-lg font-bold text-white">Clientes asignados ({details.traineeCount || 0})</h4>
                     <div className="space-y-2">
                       {details.trainees && details.trainees.length > 0 ? (
                         details.trainees.map(tr => (
@@ -389,7 +389,7 @@ export function AdminUsersView() {
                           </div>
                         ))
                       ) : (
-                        <p className="text-center text-sm text-[#555555] py-4">Sin alumnos asignados</p>
+                        <p className="text-center text-sm text-[#555555] py-4">Sin clientes asignados</p>
                       )}
                     </div>
                   </div>

@@ -51,10 +51,10 @@ export default function AdminDashboard() {
 
   const titles: Record<string, { title: string; subtitle: string }> = {
     overview: { title: "Resumen general", subtitle: "Métricas principales y estado de la plataforma" },
-    users: { title: "Gestión de usuarios", subtitle: "Administra usuarios, entrenadores, alumnos y suscripciones" },
+    users: { title: "Gestión de usuarios", subtitle: "Administra usuarios, entrenadores, clientes y suscripciones" },
     finance: { title: "Finanzas", subtitle: "Métricas de ingresos y crecimiento" },
     referrals: { title: "Referidos y pagos", subtitle: "Administra las comisiones por referidos" },
-    "release-notes": { title: "Novedades", subtitle: "Publica lo nuevo para entrenadores y alumnos" },
+    "release-notes": { title: "Novedades", subtitle: "Publica lo nuevo para entrenadores y clientes" },
     audit: { title: "Registro de auditoría", subtitle: "Actividad del sistema y modificaciones" },
   }
 

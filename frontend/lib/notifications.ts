@@ -120,7 +120,7 @@ export function formatNotification(n: RawNotification, t?: any): Formatted {
       title = dict("Subscription Expiring Soon", "subExpiringTitle")
       body = params.name
         ? fill(dict("{name}'s subscription is expiring soon", "subExpiringBodyNamed"), params)
-        : dict("A trainee's subscription is expiring soon", "subExpiringBodyAnon")
+        : dict("A client's subscription is expiring soon", "subExpiringBodyAnon")
       break
 
     case "subscription_expired":
@@ -160,10 +160,10 @@ export function formatNotification(n: RawNotification, t?: any): Formatted {
       break
 
     case "new_trainee":
-      title = dict("New Trainee", "newTraineeTitle")
+      title = dict("New Client", "newTraineeTitle")
       body = params.name
-        ? fill(dict("{name} joined as a new trainee", "newTraineeBodyNamed"), params)
-        : dict("A new trainee joined", "newTraineeBodyAnon")
+        ? fill(dict("{name} joined as a new client", "newTraineeBodyNamed"), params)
+        : dict("A new client joined", "newTraineeBodyAnon")
       break
 
     case "coach_unlinked":
@@ -174,10 +174,10 @@ export function formatNotification(n: RawNotification, t?: any): Formatted {
       break
 
     case "trainee_unlinked":
-      title = dict("Trainee unlinked", "traineeUnlinkedTitle")
+      title = dict("Client unlinked", "traineeUnlinkedTitle")
       body = params.name
-        ? fill(dict("{name} is no longer in your trainee list", "traineeUnlinkedBody"), params)
-        : dict("A trainee left your list", "traineeUnlinkedBodyAnon")
+        ? fill(dict("{name} is no longer in your client list", "traineeUnlinkedBody"), params)
+        : dict("A client left your list", "traineeUnlinkedBodyAnon")
       break
 
     case "release_note":

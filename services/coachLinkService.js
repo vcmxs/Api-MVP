@@ -113,14 +113,14 @@ async function linkTraineeToCoach({ coachId, traineeId, trainee }) {
     let traineeRow = trainee;
     if (!traineeRow || !traineeRow.role) {
         if (!traineeNumericId) {
-            throw new CoachLinkError(CODES.TRAINEE_NOT_FOUND, 'Trainee not found');
+            throw new CoachLinkError(CODES.TRAINEE_NOT_FOUND, 'Client not found');
         }
         const traineeResult = await pool.query(
             'SELECT id, name, email, role FROM users WHERE id = $1',
             [traineeNumericId]
         );
         if (traineeResult.rows.length === 0) {
-            throw new CoachLinkError(CODES.TRAINEE_NOT_FOUND, 'Trainee not found');
+            throw new CoachLinkError(CODES.TRAINEE_NOT_FOUND, 'Client not found');
         }
         traineeRow = traineeResult.rows[0];
     }
@@ -128,11 +128,11 @@ async function linkTraineeToCoach({ coachId, traineeId, trainee }) {
     const resolvedTraineeId = Number(traineeRow.id);
 
     if (resolvedTraineeId === coachNumericId) {
-        throw new CoachLinkError(CODES.SELF_ASSIGN, 'You cannot add yourself as your own trainee.');
+        throw new CoachLinkError(CODES.SELF_ASSIGN, 'You cannot add yourself as your own client.');
     }
 
     if (traineeRow.role !== 'trainee' && traineeRow.role !== 'coach') {
-        throw new CoachLinkError(CODES.INVALID_ROLE, 'User must be a trainee or a coach to be assigned.');
+        throw new CoachLinkError(CODES.INVALID_ROLE, 'User must be a client or a coach to be assigned.');
     }
 
     // 3. Coach's own trainee limit (defaults to 'starter' when no tier is set)
@@ -145,7 +145,7 @@ async function linkTraineeToCoach({ coachId, traineeId, trainee }) {
         const tierInfo = getTierInfo(currentTier);
         throw new CoachLinkError(
             CODES.LIMIT_REACHED,
-            `Your ${tierInfo?.name || currentTier} plan is limited to ${maxTrainees} trainee${maxTrainees > 1 ? 's' : ''}. Upgrade your subscription to add more.`,
+            `Your ${tierInfo?.name || currentTier} plan is limited to ${maxTrainees} client${maxTrainees > 1 ? 's' : ''}. Upgrade your subscription to add more.`,
             { currentCount, maxAllowed: maxTrainees, tier: currentTier }
         );
     }

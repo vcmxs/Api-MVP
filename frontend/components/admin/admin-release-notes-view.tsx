@@ -222,7 +222,7 @@ export function AdminReleaseNotesView() {
             <Sparkles className="h-5 w-5 text-[#ffd700]" /> Novedades
           </h2>
           <p className="text-sm text-[#888888]">
-            Publica lo nuevo: todos los entrenadores y alumnos lo verán en la página Novedades.
+            Publica lo nuevo: todos los entrenadores y clientes lo verán en la página Novedades.
           </p>
         </div>
         <button
@@ -318,7 +318,7 @@ export function AdminReleaseNotesView() {
                 />
                 <span>
                   <span className="flex items-center gap-1.5 text-sm font-medium text-white">
-                    <BellRing className="h-4 w-4 text-[#00ffff]" /> Notificar a todos los entrenadores y alumnos
+                    <BellRing className="h-4 w-4 text-[#00ffff]" /> Notificar a todos los entrenadores y clientes
                   </span>
                   <span className="mt-0.5 block text-xs text-[#555555]">
                     Envía una notificación en la app (campana y ventana emergente) que abre la página Novedades.

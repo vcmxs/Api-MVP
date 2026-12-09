@@ -599,7 +599,7 @@ exports.removeConnection = async (req, res) => {
             [[coachId, traineeId]]
         );
         coachName = names.rows.find((row) => Number(row.id) === Number(coachId))?.name || 'Coach';
-        traineeName = names.rows.find((row) => Number(row.id) === Number(traineeId))?.name || 'Trainee';
+        traineeName = names.rows.find((row) => Number(row.id) === Number(traineeId))?.name || 'Client';
 
         // Drop the friendship auto-created by linkTraineeToCoach.
         // Secondary feature: never fail the unlink because of it.

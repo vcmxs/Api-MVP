@@ -744,7 +744,7 @@ function ExerciseNotesPanel({ exercise, workoutId, coachId, traineeId, onRefresh
     const role = user.role === "coach" ? "coach" : "trainee"
     const nextNote: ExerciseNoteEntry = {
       userId: user.id,
-      userName: role === "coach" ? "Coach" : user.name || "Trainee",
+      userName: role === "coach" ? "Coach" : user.name || t.workouts.trainee,
       authorName: user.name || undefined,
       role,
       text,
@@ -1114,19 +1114,19 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
 
 // ── Workout Detail Sheet ──────────────────────────────────────────────────
 
-export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdated, openInLogMode = false }: {
+export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdated, onDelete }: {
   workout: DisplayWorkout | null
   open: boolean
   onOpenChange: (v: boolean) => void
   /** The plan was edited or completed: the caller should refetch its list/agenda. */
   onWorkoutUpdated?: (id: number) => void
   /**
-   * The caller already asked to *write* (Alumnos → rutina → Registrar series), so
-   * the sheet skips the read-only review and opens ready to log. Everybody else
-   * gets the review first and asks for it with this sheet's own *Registrar series*
-   * button — see `reviewMode` below.
+   * Adds the red *Eliminar* chip for a plan the viewer may delete. The caller
+   * owns the confirmation and the request (Clientes → rutina does), so a surface
+   * with no delete flow (Inicio, Mis Rutinas) simply omits the prop and the chip
+   * never renders.
    */
-  openInLogMode?: boolean
+  onDelete?: (id: number) => void
 }) {
   const { t } = useT()
   const dateLocale = useDateLocale()
@@ -1266,13 +1266,12 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // deleting the plan is closed (the API answers 409 there).
   const canWriteSession = !loading && !loadFailed && (isSessionOwner || me?.role === "coach")
   // Opening a routine is reading it; writing it is an explicit step. A coach
-  // looking at somebody else's session (agenda, routine list, notification) lands
-  // on the read-only tables and the header offers *Registrar series*, which flips
-  // the same sheet into logging. Your own session — and any caller that already
-  // asked for the writer (`openInLogMode`, e.g. Alumnos → Registrar series) — goes
-  // straight to logging. This is why the coach no longer gets a second sheet
+  // looking at somebody else's session (agenda, routine list, notification,
+  // Clientes → rutina) lands on the read-only tables and the header offers
+  // *Registrar series*, which flips the same sheet into logging. Your own session
+  // goes straight to logging. This is why the coach never gets a second sheet
   // stacked on top of the review: there is only ever one.
-  const reviewMode = canWriteSession && !isSessionOwner && !openInLogMode && loggingWorkoutId !== workout.id
+  const reviewMode = canWriteSession && !isSessionOwner && loggingWorkoutId !== workout.id
   // Everything that writes — set rows, effort pickers, the complete button —
   // hangs off this instead of `canWriteSession`.
   const canLogSets = canWriteSession && !reviewMode
@@ -1313,6 +1312,11 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   const canEditWorkout =
     !loading && !loadFailed &&
     (me?.role === "coach" || isSessionOwner)
+  // Deleting the plan belongs to the caller (it owns the confirmation dialog and
+  // the request); the sheet only paints the chip. A completed session keeps it
+  // closed — the API answers 409 because deleting erases the history instead of
+  // correcting it.
+  const showDelete = canEditWorkout && !isCompleted && Boolean(onDelete)
   // The plan handed to the editor. Only its name/description/date travel back
   // unchanged — this sheet retunes the prescription, it does not rename the
   // routine.
@@ -1410,41 +1414,59 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                 {t.workouts.viewOnly}
               </span>
             )}
-            {/* Coaches can retune anyone's prescription; the session owner can
-                retune their own. Mirrors what PUT /workout-plans/:id allows. */}
-            {/* Somebody else's routine opens read-only; this is the one step that
-                turns the same sheet into the session the coach writes. Replaces
-                the old stack of review sheet + second writer sheet. */}
-            {reviewMode && (
-              <button
-                type="button"
-                onClick={() => setLoggingWorkoutId(workout.id)}
-                title={t.workouts.logSets}
-                className="ml-auto flex items-center gap-1.5 rounded-full border border-[#00ffff]/40 bg-[#00ffff]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#00ffff] transition-colors hover:bg-[#00ffff]/20"
-              >
-                <Dumbbell className="h-3 w-3" />
-                {t.workouts.logSets}
-              </button>
-            )}
-            {canEditWorkout && !editing && (
-              <button
-                type="button"
-                onClick={() => {
-                  // Completed sessions can be corrected, but the prescription is
-                  // part of what was recorded: ask before opening the editor.
-                  if (isCompleted && !window.confirm(t.workouts.confirmEditCompleted)) return
-                  setEditing(true)
-                }}
-                title={t.workouts.editWorkoutTitle}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]",
-                  // Whichever of the two actions comes first pushes the group right.
-                  !reviewMode && "ml-auto",
+            {/* Every action lives in ONE group. The group is what gets pushed to the
+                right (`sm:ml-auto`), never an individual button: with a per-button
+                `ml-auto` inside `flex-wrap` the second action wrapped onto a line of
+                its own and the *Editar rutina* chip drifted downwards, so on a wide
+                sheet the order looked random. Here the order is fixed —
+                write → edit → delete — and the group wraps as a unit (`w-full` on
+                mobile, so the actions drop below the status chips together). */}
+            {(reviewMode || (canEditWorkout && !editing) || showDelete) && (
+              <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+                {/* Somebody else's routine opens read-only; this is the one step
+                    that turns the same sheet into the session the coach writes. */}
+                {reviewMode && (
+                  <button
+                    type="button"
+                    onClick={() => setLoggingWorkoutId(workout.id)}
+                    title={t.workouts.logSets}
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#00ffff]/40 bg-[#00ffff]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#00ffff] transition-colors hover:bg-[#00ffff]/20"
+                  >
+                    <Dumbbell className="h-3 w-3" />
+                    {t.workouts.logSets}
+                  </button>
                 )}
-              >
-                <Pencil className="h-3 w-3" />
-                {t.workouts.editWorkoutTitle}
-              </button>
+                {/* Coaches can retune anyone's prescription; the session owner can
+                    retune their own. Mirrors what PUT /workout-plans/:id allows. */}
+                {canEditWorkout && !editing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // Completed sessions can be corrected, but the prescription is
+                      // part of what was recorded: ask before opening the editor.
+                      if (isCompleted && !window.confirm(t.workouts.confirmEditCompleted)) return
+                      setEditing(true)
+                    }}
+                    title={t.workouts.editWorkoutTitle}
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    {t.workouts.editWorkoutTitle}
+                  </button>
+                )}
+                {/* The caller confirms and fires the DELETE; see `onDelete`. */}
+                {showDelete && (
+                  <button
+                    type="button"
+                    onClick={() => onDelete?.(workout.id)}
+                    title={t.common.delete}
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888] transition-colors hover:border-[#ff4444]/50 hover:text-[#ff4444]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {t.common.delete}
+                  </button>
+                )}
+              </div>
             )}
           </div>
           {/* A coach writing a trainee's session: say it plainly, once, above the

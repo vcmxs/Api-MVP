@@ -423,7 +423,7 @@ export function RevenueView() {
   })
 
   const exportCSV = () => {
-    const rows = [["Date", "Trainee", "Amount"]]
+    const rows = [["Date", "Client", "Amount"]]
     allPayments.forEach(p => {
       rows.push([new Date(p.payment_date).toLocaleDateString(), p.traineeName ?? "", String(p.amount)])
     })
@@ -462,10 +462,10 @@ export function RevenueView() {
         </div>
       </div>
 
-      {/* Trainee subscriptions */}
+      {/* Client subscriptions */}
       <div>
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="font-bold text-white">Trainee Subscriptions</h3>
+          <h3 className="font-bold text-white">Client Subscriptions</h3>
           <div className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-[#00ffff]" />
             <div className="flex rounded-lg border border-white/[0.08] bg-[#161b22] overflow-hidden">

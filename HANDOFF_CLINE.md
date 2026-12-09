@@ -1546,6 +1546,68 @@ completed routine.
 **Mobile.** Not touched and not affected (web-only mode); the outstanding mobile work is still the
 2026-12-09 entry in `WEB_TO_MOBILE.md`.
 
+## 2026-12-09 — One routine sheet everywhere, and Alumnos becomes Clientes
+
+**Supersedes the `openInLogMode` half of the entry above.** Alumnos no longer mounts its own review sheet and
+then a second session sheet on top of it: the page mounts `WorkoutDetailSheet` — the one Inicio, Mis Rutinas
+and a notification already use — and the coach reaches the writer through the sheet's own *Registrar series*
+chip, exactly like everywhere else. The old hand-rolled renderer in that file is gone.
+
+**`frontend/components/dashboard/trainee-detail.tsx`.** What the page kept is what only it can do:
+
+- `toRoutineWorkout(workout, trainee) → DisplayWorkout` (renamed from `toSessionWorkout`) is now the only
+  bridge: `id`, `name`, `description`, `scheduledDate`, `status`, `isCoachAssigned`, `ownerId`/`ownerName`.
+  Everything else — exercises, logs, previous-session history — is fetched by the sheet from
+  `GET /workout-plans/:id`, so nothing is prefetched and nothing can be stale behind it.
+- `openDetail(workout)` just sets that state (it no longer fetches, no longer toggles `detailLoading`), and
+  `requestDeleteWorkout(id)` resolves the plan id the sheet's red *Eliminar* chip reports against the list on
+  screen, because the confirmation dialog prints the routine name.
+- Deleted with the old sheet: `toSessionWorkout`, `refreshWorkoutDetail`, `reopenRoutineSheet`,
+  `handlePrescriptionSaved`, the `lastLogsMap` state plus its per-exercise progression effect, the local
+  `ExerciseNotesEditor`, `weightColumnLabel`, `detailLoading`, `editingWorkout`, `sessionWorkout`,
+  `isCoachView`, `detailWorkoutCompleted`, the `ApiSetLog` shape and eight now-unused imports.
+- `onOpenChange` closes the sheet and calls `reloadWorkouts()` (a session may have been logged, edited or
+  completed while it was open); `onWorkoutUpdated` reloads too. The delete confirmation stays a portalled
+  Radix `Dialog` with `overlayZIndex={400}` for the reason documented on it.
+
+**`frontend/components/dashboard/workouts-view.tsx`.**
+
+- The header row's actions now live in **one** group with `sm:ml-auto` and `flex flex-wrap items-center gap-2`
+  (mobile: `w-full`, so they drop below the status chips as a block). Before, each action carried its own
+  `ml-auto` inside a `flex flex-wrap` row, so the second one wrapped onto a line of its own and *Editar rutina*
+  drifted downwards — on a wide sheet the order looked random. Fixed order now: **Registrar series → Editar
+  rutina → Eliminar**, every chip `whitespace-nowrap shrink-0` so labels never break mid-word.
+- New optional prop `onDelete?: (id: number) => void`. It paints the red *Eliminar* chip (`t.common.delete`,
+  `Trash2`) only when `canEditWorkout && !isCompleted` — the API still answers 409 when deleting a completed
+  session. Surfaces with no delete flow (Inicio, Mis Rutinas) omit the prop and nothing renders.
+- `openInLogMode` is gone (`reviewMode = canWriteSession && !isSessionOwner && loggingWorkoutId !== workout.id`),
+  and with it the extra-click shortcut Alumnos used to have: a coach now always opens a client's routine as a
+  review and presses *Registrar series* to write.
+
+**Locales.** Nine orphan `traineeDetail` keys were removed from both files — `exerciseNotes`, `noSets`,
+`exercises`, `exercises_plural`, `target`, `done`, `editWorkout`, `deleteWorkout`, `logSets`. `sets`, `reps`
+and the whole `deleteWorkout*` family stay: the shared sheet and the confirmation dialog still use them.
+
+**Rename, visible text only — "Alumnos" → "Clientes", "Trainee(s)" → "Client(s)".** `frontend/locales/es.ts`
+and `en.ts` (every value, both `nav.trainees` and the notification block), `services/notificationI18n.js` (the
+`en` and `es` template objects), `frontend/lib/notifications.ts` (the `dict()` fallbacks — their second argument
+is the lookup key and keeps the old name), the admin panel's hardcoded Spanish (`app/admin/page.tsx`,
+`admin-overview.tsx`, `admin-release-notes-view.tsx`, `admin-users-view.tsx`), `revenue-view.tsx`
+(*Client Subscriptions*), `assign-workout-modal.tsx`, the two coach-link error messages that are rendered
+verbatim (`services/coachLinkService.js`) and the `|| 'Trainee'` notification-name fallbacks in
+`controllers/{user,workout}.controller.js`. Nothing else moved: no table, column, API field, object key,
+translation key or filename changed, so stored exercise notes and notification params keep working.
+`{trainee}` / `{workout}` / `{date}` placeholders were left untouched (`.replace("{trainee}", …)` still hits).
+
+**Validation.** `cd frontend && npx tsc --noEmit` clean after the sheet swap and again after the rename
+(`TranslationKeys` is derived from `en.ts`, so an ES-only edit fails typecheck).
+
+**Pending browser QA.** Clientes → row → the sheet shows the routine read-only with *Registrar series*,
+*Editar rutina* and *Eliminar* on one line on desktop (and stacked as a group on a phone) → *Registrar series*
+→ log a set → close → the client's list refetched → *Eliminar* opens the red confirmation and the list loses
+the routine. *Eliminar* is absent on a completed routine.
+
+
 
 
 

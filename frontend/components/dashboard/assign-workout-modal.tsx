@@ -366,7 +366,7 @@ export function AssignWorkoutModal({
         : new Date()
       setScheduledDate(Number.isNaN(when.getTime()) ? new Date() : when)
       setSelectedTrainee(editWorkout.traineeId
-        ? { id: editWorkout.traineeId, name: editWorkout.traineeName ?? "Trainee", email: "" }
+        ? { id: editWorkout.traineeId, name: editWorkout.traineeName ?? "Client", email: "" }
         : null)
       setStep("build")
     } else if (preselectedWorkout) {
@@ -599,7 +599,7 @@ export function AssignWorkoutModal({
   const stepLabel: Record<Step, string> = {
     workout: "Select Workout",
     build: "Build Workout",
-    trainee: "Select Trainee",
+    trainee: "Select Client",
     date: "Schedule Date",
   }
 

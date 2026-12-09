@@ -81,7 +81,7 @@ export function AdminOverview() {
           icon={<Activity className="h-6 w-6" />}
         />
         <KPICard
-          title="Alumnos totales"
+          title="Clientes totales"
           value={String(stats.total_trainees)}
           change={{ value: "", trend: "up" }}
           accentColor="#ffd700"
