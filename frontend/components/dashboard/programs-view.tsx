@@ -6,7 +6,7 @@ import {
   Plus, ClipboardList, Dumbbell, X,
   FolderOpen, Folder, Trash2, Pencil,
   ArrowLeft, Search, ChevronRight, Loader2, AlertCircle, Check,
-  CalendarDays, Users, LayoutList, GripVertical,
+  CalendarDays, Users, LayoutList, GripVertical, StickyNote,
 } from "lucide-react"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { NumberField } from "@/components/ui/number-field"
@@ -16,6 +16,7 @@ import { format } from "date-fns"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { isPaymentInactive } from "@/lib/trainee-payment"
+import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
@@ -87,6 +88,17 @@ const DAY_SHORT: Record<number, string> = {
   1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun",
 }
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 7]
+
+/**
+ * Renders a translated hint whose translation wraps one fragment in
+ * `{hi}…{/hi}`, so the highlighted word can move with the word order of each
+ * locale instead of being hard-coded in the JSX. `String#split` with a
+ * capturing group returns the captures in odd positions.
+ */
+function withHighlight(text: string): ReactNode[] {
+  return text.split(/\{hi\}(.*?)\{\/hi\}/g).map((part, i) =>
+    i % 2 === 1 ? <span key={i} className="font-semibold text-[#ffd700]">{part}</span> : part)
+}
 
 // Web format: { workoutId, workoutName, programId }
 // Mobile format: { type, name, templateId }
@@ -650,6 +662,14 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
   const [rawReps, setRawReps] = useState(String(ex.reps))
   const [rawWeight, setRawWeight] = useState(String(ex.weight))
   const [lastHistory, setLastHistory] = useState<Record<number, string>>({})
+  /**
+   * The note box reads a clean draft out of the stored value (which may be the
+   * JSON note history), but once the coach types it must show the raw text:
+   * `getCoachNoteDraft` trims, so a trailing space would be eaten mid-word.
+   * A new exercise in the same row clears it.
+   */
+  const [notesTouched, setNotesTouched] = useState(false)
+  useEffect(() => { setNotesTouched(false) }, [ex.name])
 
   // Sync display when parent resets the row (e.g. on exercise pick)
   useEffect(() => { setRawSets(String(ex.sets)) }, [ex.sets])
@@ -765,8 +785,18 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
           onChange={(patch) => onEffortChange(ex.id, patch)}
         />
       )}
-      <input type="text" value={ex.notes} onChange={e => onChange(ex.id, "notes", e.target.value)} placeholder={t.programs.notesOpt}
-        className="mt-2 w-full rounded-lg border border-white/[0.06] bg-transparent px-2 py-1.5 text-[10px] text-[#888888] placeholder:text-[#333] focus:outline-none" />
+      {/* Coach instructions travel with the routine: the trainee reads them in
+          the session, next to the exercise. Long notes get room here because
+          the row above (a single line) used to hide them. */}
+      <label className="mt-2 block text-[10px] text-[#555555]">{t.workouts.coachNote}</label>
+      <textarea
+        value={notesTouched ? ex.notes : getCoachNoteDraft(ex.notes, userId)}
+        onChange={e => { setNotesTouched(true); onChange(ex.id, "notes", e.target.value) }}
+        placeholder={t.workouts.coachNotePlaceholder}
+        rows={2}
+        maxLength={2000}
+        aria-label={t.workouts.coachNote}
+        className="mt-1 w-full resize-y rounded-lg border border-white/[0.06] bg-transparent px-2 py-1.5 text-[10px] text-[#888888] placeholder:text-[#333] focus:border-[#a78bfa]/40 focus:outline-none" />
     </div>
   )
 }
@@ -1050,13 +1080,36 @@ function PlanBuilderSheet({ open, onOpenChange, programFolderId, editPlan, onSav
       .finally(() => setLoadingWk(false))
   }, [open, editPlan]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toggleDay = (day: number) => {
+  /** Localised short day name; the locale table is keyed by day number. */
+  const dayLabel = (day: number): string =>
+    (t.programs.daysShort as Record<number, string | undefined>)[day] ?? DAY_SHORT[day]
+
+  /**
+   * Drops a day from the plan: its routine is unassigned and the day goes back
+   * to rest. The day chip is the only door into it, so there is no second
+   * control to keep in sync.
+   */
+  const removeDay = (day: number) => {
     setActiveDays(prev => {
+      if (!prev.has(day)) return prev
       const next = new Set(prev)
-      if (next.has(day)) { next.delete(day); setSchedule(s => { const n = { ...s }; delete n[day]; return n }) }
-      else next.add(day)
+      next.delete(day)
       return next
     })
+    setSchedule(s => {
+      if (!(day in s)) return s
+      const next = { ...s }
+      delete next[day]
+      return next
+    })
+  }
+
+  const toggleDay = (day: number) => {
+    if (!activeDays.has(day)) { setActiveDays(prev => new Set(prev).add(day)); return }
+    // Only a day that already holds a routine has something to lose: turning off
+    // an empty day is free, so it does not interrupt with a question.
+    if (schedule[day] && !window.confirm(t.programs.confirmRemovePlanDay.replace("{day}", dayLabel(day)))) return
+    removeDay(day)
   }
 
   const setDayWorkout = (day: number, w: AvailableWorkout) => {
@@ -1169,11 +1222,13 @@ function PlanBuilderSheet({ open, onOpenChange, programFolderId, editPlan, onSav
                     <div key={day}
                       className={cn("flex items-center gap-3 rounded-xl border px-4 py-3 transition-colors",
                         isActive ? "border-[#a78bfa]/30 bg-[#a78bfa]/5" : "border-white/[0.06] bg-[#161b22]")}>
-                      {/* Day toggle */}
+                      {/* Day toggle: clicking an active day asks before turning
+                          it back into rest, so the chip is the only delete. */}
                       <button onClick={() => toggleDay(day)}
+                        title={isActive ? t.programs.removeDayHint : undefined}
                         className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors",
                           isActive ? "bg-[#a78bfa] text-black" : "bg-[#0a0a0f] text-[#555555] hover:text-white")}>
-                        {((t.programs as any).daysShort?.[day] || DAY_SHORT[day])}
+                        {dayLabel(day)}
                       </button>
 
                       {/* Workout picker or Rest label */}
@@ -1323,7 +1378,15 @@ interface AssignTrainee {
 // Extracted from AssignPlanModal so the list can own its reorder/biserie state
 // (hooks cannot be called inside the conditional render block it used to live in).
 
-interface PlanDayExercise extends ProgramExercise { weightIncrement?: number }
+interface PlanDayExercise extends ProgramExercise {
+  weightIncrement?: number
+  /**
+   * Set once the coach types in the note box. An untouched row is sent back
+   * exactly as the routine carried it (already serialised, maybe written by
+   * another client) instead of being re-written on every assignment.
+   */
+  notesTouched?: boolean
+}
 
 /** Backend convention: the exercise hanging from the previous one carries rest = -1. */
 const isLinkedExercise = (ex: PlanDayExercise) => (ex.restTime ?? ex.rest_time) === -1
@@ -1369,6 +1432,7 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
   onAddExercise: (picked: { name: string; isCardio: boolean }) => void
 }) {
   const { t } = useT()
+  const user = getUserInfo()
   const reorder = useExerciseReorder((from, to) => onChange(moveItem(exercises, from, to)))
 
   const toggleSuperset = (index: number) =>
@@ -1390,6 +1454,16 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
   /** Target effort of one day row: the coach can turn RPE/RIR on per exercise here. */
   const updateEffort = (index: number, patch: EffortPatch) =>
     onChange(exercises.map((ex, i) => i === index ? withEffort(ex, patch) : ex))
+
+  /**
+   * Instructions for the trainee on one exercise of the day.
+   *
+   * The row holds the raw text while the coach types; the note is only
+   * serialised (JSON history, the format the mobile app already reads) at
+   * assignment time, so an untouched row keeps whatever the routine carried.
+   */
+  const updateNotes = (index: number, notes: string) =>
+    onChange(exercises.map((ex, i) => i === index ? { ...ex, notes, notesTouched: true } : ex))
 
   // Index is part of the key on purpose: the numeric inputs are uncontrolled, so
   // remounting the row after a move keeps them in sync with the new position.
@@ -1518,6 +1592,20 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     inputClassName="bg-[#161b22] focus:border-[#a78bfa]/50"
                   />
                 )}
+                {/* Instructions for this exercise of this day. Cardio gets them
+                    too: "keep the same pace" is as useful as a technique cue. */}
+                <div className="mt-3">
+                  <label className="mb-1 block text-[10px] uppercase text-[#555555]">{t.workouts.coachNote}</label>
+                  <textarea
+                    value={ex.notesTouched ? ex.notes ?? "" : getCoachNoteDraft(ex.notes, user?.id)}
+                    onChange={e => updateNotes(i, e.target.value)}
+                    placeholder={t.workouts.coachNotePlaceholder}
+                    rows={2}
+                    maxLength={2000}
+                    aria-label={t.workouts.coachNote}
+                    className="w-full resize-y rounded-lg border border-white/[0.08] bg-[#161b22] px-3 py-2 text-xs text-white placeholder:text-[#555555] focus:border-[#a78bfa]/50 focus:outline-none"
+                  />
+                </div>
               </div>
             </div>
           ))}
@@ -1576,7 +1664,7 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
     (t.programs.daysShort as Record<number, string | undefined>)[day] ?? DAY_SHORT[day]
   
   // Per-workout exercise overrides by Day Number (1-7)
-  const [editedExercises, setEditedExercises] = useState<Map<number, (ProgramExercise & { weightIncrement?: number })[]>>(new Map())
+  const [editedExercises, setEditedExercises] = useState<Map<number, PlanDayExercise[]>>(new Map())
   const [expandedDay, setExpandedDay] = useState<number | null>(null)
   const [pickerForCustomDay, setPickerForCustomDay] = useState<number | null>(null)
   const [lastLogsMap, setLastLogsMap] = useState<Record<string, Record<number, string>>>({})
@@ -1727,6 +1815,53 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
     moveSlot(draggedDay, targetDay)
   }
 
+  /**
+   * Drops the routine of `day` from this assignment: the column falls back to a
+   * rest day and no session is created for it. The plan itself is untouched, so
+   * removing a day while assigning only affects this trainee.
+   */
+  const removeDay = (day: number) => {
+    setLocalSchedule(prev => {
+      if (!prev[day]) return prev
+      const next = { ...prev }
+      delete next[day]
+      return next
+    })
+    setEditedExercises(m => {
+      if (!m.has(day)) return m
+      const next = new Map(m)
+      next.delete(day)
+      return next
+    })
+    setExpandedDay(current => current === day ? null : current)
+    setDraggedDay(current => current === day ? null : current)
+  }
+
+  /**
+   * Asks before dropping the day: the column header is a big, easy target on a
+   * phone and a stray tap would silently drop a session from the assignment.
+   */
+  const confirmRemoveDay = (day: number) => {
+    const slot = localSchedule[day]
+    if (!slot) return
+    const message = t.programs.confirmRemoveDay
+      .replace("{day}", shortDay(day))
+      .replace("{workout}", getSlotName(slot))
+    if (!window.confirm(message)) return
+    removeDay(day)
+  }
+
+  /** True when any exercise of the day carries instructions for the trainee. */
+  const dayHasNotes = (day: number) => {
+    const slot = localSchedule[day]
+    if (!slot) return false
+    const list = editedExercises.get(day)
+      ?? resolveWorkout(getSlotWorkoutId(slot))?.exercises
+      ?? slot.exercises
+      ?? []
+    return (list as PlanDayExercise[]).some(ex => !!getCoachNoteDraft(ex.notes, user?.id).trim())
+  }
+
   // Touch gets the same move as the mouse drag: hold a day for a beat and it
   // follows the finger, with the column under it marked as the drop target.
   // `moveSlot` swaps when the destination is taken, exactly like the drop above.
@@ -1734,6 +1869,9 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
 
   const handleAssign = async () => {
     if (!selectedTrainee || !user?.id) return
+    // Every day was removed from the timeline: assigning nothing used to close
+    // the sheet with a success message, so it is refused out loud instead.
+    if (Object.keys(localSchedule).length === 0) { alert(t.programs.noDaysLeft); return }
     setSubmitting(true)
     try {
       const dates = getPlanDates(new Date(startDate + "T12:00:00"), plan.durationWeeks, localSchedule)
@@ -1754,7 +1892,7 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
         let exSource = editedExercises.get(dayKey)
         if (!exSource) {
             const rawExList = workout?.exercises || slot.exercises || (slot as any).Exercises || (slot as any).workout_exercises || []
-            exSource = (rawExList as (ProgramExercise & { weightIncrement?: number })[])
+            exSource = (rawExList as PlanDayExercise[])
         }
 
         const exercises = exSource.filter(ex => ex && ex.name).map((ex, i) => {
@@ -1773,7 +1911,13 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
           return {
             exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? null,
             name: ex.name, sets: ex.sets, reps: ex.reps, targetWeight,
-            weightUnit: ex.weightUnit ?? ex.weight_unit ?? "kg", restTime: i > 0 ? (ex.restTime ?? ex.rest_time ?? 60) : 60, notes: ex.notes ?? "", exerciseOrder: i,
+            weightUnit: ex.weightUnit ?? ex.weight_unit ?? "kg", restTime: i > 0 ? (ex.restTime ?? ex.rest_time ?? 60) : 60,
+            // Instructions typed here become the trainee's note. Untouched rows
+            // are forwarded verbatim so a note written elsewhere (or by the
+            // mobile app) keeps its own author and history instead of being
+            // re-serialised under this coach on every assignment.
+            notes: ex.notesTouched ? serializeCoachNote(ex.notes ?? "", user ?? undefined) : (ex.notes ?? ""),
+            exerciseOrder: i,
             track_rpe: tracksRpe ? 1 : 0, track_rir: tracksRir ? 1 : 0,
             rpe: tracksRpe ? ex.rpe ?? null : null, rir: tracksRir ? ex.rir ?? null : null,
             is_cardio: (ex.is_cardio || ex.isCardio) ? 1 : 0,
@@ -1818,6 +1962,8 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
   }
 
   const filteredTrainees = trainees.filter(tr => tr.name.toLowerCase().includes(traineeSearch.toLowerCase()))
+  /** Days still on the timeline; the button is dead when every day was removed. */
+  const scheduledDayCount = Object.keys(localSchedule).length
 
   return (
     <>
@@ -1885,7 +2031,10 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
                 </div>
               </div>
               <div className="border-t border-white/[0.08] p-5">
-                <button onClick={handleAssign} disabled={!selectedTrainee || submitting}
+                {scheduledDayCount === 0 && (
+                  <p className="mb-2 text-center text-[11px] leading-snug text-[#ff4444]">{t.programs.noDaysLeft}</p>
+                )}
+                <button onClick={handleAssign} disabled={!selectedTrainee || submitting || scheduledDayCount === 0}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#a78bfa] py-3 font-bold text-black hover:opacity-90 disabled:opacity-40">
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                   {submitting ? t.programs.assigning : t.programs.confirmAssignment}
@@ -1898,9 +2047,12 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
               <div className="p-6 overflow-y-visible sm:overflow-y-auto">
                 <h3 className="text-lg font-bold text-white mb-1">{t.programs.weeklyTimeline}</h3>
                 <p className="text-sm text-[#888888] mb-6">{t.programs.weeklyTimelineHint} {selectedTrainee?.name || t.programs.customize.toLowerCase()}.</p>
-                {!canNativeDrag && (
-                  <p className="-mt-5 mb-5 text-[11px] text-[#555555]">{t.programs.holdDayToMove}</p>
-                )}
+                {/* The header doubles as the delete control, so it says so: on a
+                    desktop the hover tint is the only other cue. */}
+                <div className="-mt-5 mb-5 space-y-1 text-[11px] text-[#888888]">
+                  <p>{withHighlight(t.programs.removeDayHeaderHint)}</p>
+                  {!canNativeDrag && <p>{t.programs.holdDayToMove}</p>}
+                </div>
                 
                 <div className="overflow-x-auto pb-4">
                   <div className="grid grid-cols-7 gap-3 min-w-[700px]">
@@ -1912,9 +2064,24 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
                           {...dayDrag.columnProps(day, !!slot)}
                           onDragOver={e => { e.preventDefault() }}
                           onDrop={() => handleDrop(day)}>
-                          <div className="rounded-t-lg bg-[#161b22] py-2 text-center border-b border-[#a78bfa]/20">
-                            <span className="text-xs font-bold text-[#a78bfa]">{shortDay(day)}</span>
-                          </div>
+                          {/* The header is the delete control, as in the plan
+                              builder's day chip: it names the day and turns it
+                              back into rest when clicked. `data-no-long-press`
+                              keeps a slow tap from arming the hold-to-drag
+                              gesture (which would swallow the click), so a tap
+                              on the label always means "remove this day". */}
+                          {slot ? (
+                            <button type="button" data-no-long-press onClick={() => confirmRemoveDay(day)}
+                              title={t.programs.removeDayHint}
+                              aria-label={`${t.programs.removeDay}: ${shortDay(day)}`}
+                              className="group w-full rounded-t-lg bg-[#161b22] py-2 text-center border-b border-[#a78bfa]/20 transition-colors hover:bg-[#ff4444]/10 active:bg-[#ff4444]/15">
+                              <span className="text-xs font-bold text-[#a78bfa] group-hover:text-[#ff4444]">{shortDay(day)}</span>
+                            </button>
+                          ) : (
+                            <div className="rounded-t-lg bg-[#161b22] py-2 text-center border-b border-[#a78bfa]/20">
+                              <span className="text-xs font-bold text-[#a78bfa]">{shortDay(day)}</span>
+                            </div>
+                          )}
                           <div className={cn("min-h-[120px] rounded-xl border border-white/[0.08] p-2 transition-colors",
                             !slot ? "bg-[#161b22]/50 border-dashed" : "bg-[#161b22]",
                             isDraggedOver && "border-[#a78bfa]/50 bg-[#a78bfa]/5")}>
@@ -1928,9 +2095,16 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
                                     <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[#a78bfa]/10">
                                       <Dumbbell className="h-3 w-3 text-[#a78bfa]" />
                                     </div>
-                                    {editedExercises.has(day) && (
-                                      <span className="rounded bg-[#00ff88]/10 px-1.5 py-0.5 text-[8px] font-bold uppercase text-[#00ff88]">{t.programs.edited}</span>
-                                    )}
+                                    <div className="flex items-center gap-1">
+                                      {dayHasNotes(day) && (
+                                        <span role="img" title={t.programs.hasNotes} aria-label={t.programs.hasNotes}>
+                                          <StickyNote className="h-3 w-3 text-[#a78bfa]" />
+                                        </span>
+                                      )}
+                                      {editedExercises.has(day) && (
+                                        <span className="rounded bg-[#00ff88]/10 px-1.5 py-0.5 text-[8px] font-bold uppercase text-[#00ff88]">{t.programs.edited}</span>
+                                      )}
+                                    </div>
                                   </div>
                                   <p className="text-sm font-bold text-white leading-tight">{getSlotName(slot)}</p>
                                   <p className="mt-1 text-[10px] text-[#888888]">{t.programs.clickToEdit}</p>
