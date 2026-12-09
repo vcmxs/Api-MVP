@@ -5,8 +5,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Eye, EyeOff } from 'lucide-react';
 import { useT } from '@/lib/i18n';
-import { setAuth, API_URL } from '@/lib/api';
-import { fetchInvitePreview, readInviteCode, type CoachInvitePreview } from '@/lib/coach-invite';
+import { setAuth, API_URL, getToken, getUserInfo } from '@/lib/api';
+import { applyInviteCode, fetchInvitePreview, readInviteCode, type CoachInvitePreview } from '@/lib/coach-invite';
 
 const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "").trim();
 
@@ -23,6 +23,8 @@ export default function RegisterPage() {
   const [profilePic, setProfilePic] = useState<File | null>(null);
   const [profilePicPreview, setProfilePicPreview] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [emailTaken, setEmailTaken] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [coachInviteCode, setCoachInviteCode] = useState('');
@@ -30,6 +32,39 @@ export default function RegisterPage() {
   const [inviteWarning, setInviteWarning] = useState('');
   const [refInviteCode, setRefInviteCode] = useState('');
   const googleButtonRef = useRef<HTMLDivElement>(null);
+
+  // Already signed in → this page has nothing to offer. Coaches keep sending
+  // this URL directly (/register?coach=<code>) even to people who already have
+  // an account, and the form only ever answers 409 "Email already registered",
+  // leaving them stuck. Apply the pending invite (never blocking) and send them
+  // to their dashboard instead — the same guard /login already has.
+  useEffect(() => {
+    if (!getToken()) return;
+
+    const goToDashboard = () => {
+      const user = getUserInfo();
+      if (user?.role?.toLowerCase() === 'admin') {
+        router.replace('/admin');
+      } else {
+        router.replace('/dashboard');
+      }
+    };
+
+    setRedirecting(true);
+
+    const code = readInviteCode();
+    if (!code) {
+      goToDashboard();
+      return;
+    }
+
+    applyInviteCode(code)
+      .catch((err) => {
+        // Never block the redirect on the invite (already linked, no slots, ...).
+        console.warn('Could not link coach invite:', err);
+      })
+      .finally(goToDashboard);
+  }, [router]);
 
   // Coach invite link: /join/<code> sends the trainee here with ?coach=<code>.
   useEffect(() => {
@@ -80,6 +115,7 @@ export default function RegisterPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setEmailTaken(false);
     if (formData.password !== formData.confirmPassword) {
       setError(t('registerPage.errorPasswordMismatch'));
       return;
@@ -103,6 +139,10 @@ export default function RegisterPage() {
       const resData = await response.json();
 
       if (!response.ok) {
+        // 409 = the email already has an account. Registering again can never
+        // work, so flag it and let the error block offer the sign-in path (which
+        // carries the coach code and finishes the linking on /login).
+        if (response.status === 409) setEmailTaken(true);
         throw new Error(resData.message || t('registerPage.errorGeneric'));
       }
 
@@ -245,6 +285,44 @@ export default function RegisterPage() {
     e.target.style.borderColor = 'rgba(255,255,255,0.10)';
     e.target.style.background = 'rgba(255,255,255,0.04)';
   };
+
+  // Sign-in target keeps the coach code so /login can finish the linking.
+  const signInHref = coachInviteCode ? `/login?coach=${encodeURIComponent(coachInviteCode)}` : '/login';
+
+  // A session holder never needs the form: the guard above is already sending
+  // them to the dashboard, so render a neutral hand-off instead of the signup
+  // fields (no half-filled form, no 409 dead end).
+  if (redirecting) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        background: '#07090F',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '24px',
+        fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif"
+      }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px', textAlign: 'center' }}>
+          <div style={{
+            width: '56px',
+            height: '56px',
+            background: 'linear-gradient(135deg, #00C4FF, #8B5CF6)',
+            borderRadius: '16px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: '0 8px 24px rgba(0,196,255,0.22)'
+          }}>
+            <img src="/icon.png" alt="Dupla" style={{ width: '34px', height: '34px', objectFit: 'contain' }} />
+          </div>
+          <p style={{ color: '#8892A4', fontSize: '14px', margin: 0, fontWeight: '500' }}>
+            {t('registerPage.redirecting')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{
@@ -547,7 +625,24 @@ export default function RegisterPage() {
             )}
 
             {error && (
-              <div style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', color: '#F87171', padding: '10px 14px', borderRadius: '10px', fontSize: '13px', lineHeight: '1.5' }}>{error}</div>
+              <div style={{ background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', color: '#F87171', padding: '10px 14px', borderRadius: '10px', fontSize: '13px', lineHeight: '1.5' }}>
+                {error}
+                {emailTaken && (
+                  <div style={{ marginTop: '8px', color: '#EDF2F7' }}>
+                    <p style={{ margin: 0, fontSize: '13px', lineHeight: '1.5' }}>
+                      {coachInviteCode
+                        ? t('registerPage.emailTaken')
+                        : t('registerPage.emailTakenNoCoach')}
+                    </p>
+                    <Link
+                      href={signInHref}
+                      style={{ display: 'inline-block', marginTop: '6px', color: '#00C4FF', fontWeight: '700', fontSize: '13px', textDecoration: 'none' }}
+                    >
+                      {t('registerPage.signInWithAccount')}
+                    </Link>
+                  </div>
+                )}
+              </div>
             )}
 
             <button
@@ -592,7 +687,7 @@ export default function RegisterPage() {
 
         <div style={{ textAlign: 'center', marginTop: '20px' }}>
           <p style={{ color: '#4A5568', fontSize: '13px', margin: '0 0 6px' }}>{t('registerPage.haveAccount')}</p>
-          <Link href="/login" style={{ textDecoration: 'none', color: '#00C4FF', fontWeight: '600', fontSize: '14px', cursor: 'pointer', padding: 0, fontFamily: "'Inter', -apple-system, sans-serif" }}>
+          <Link href={signInHref} style={{ textDecoration: 'none', color: '#00C4FF', fontWeight: '600', fontSize: '14px', cursor: 'pointer', padding: 0, fontFamily: "'Inter', -apple-system, sans-serif" }}>
             {t('registerPage.signIn')}
           </Link>
         </div>

@@ -332,6 +332,24 @@ table and service.
 - i18n: `trainees.share*`, `joinPage.*`, `registerPage.invitedBy|inviteCodeNote|inviteWarning`,
   `loginPage.inviteBanner|inviteBannerFallback` in both `en.ts` and `es.ts`.
 
+**Returning-user fixes** (a coach resends the invite link to someone who already has an account)
+
+- `frontend/app/register/page.tsx`: same session guard as `/login` — with a token in localStorage it
+  applies `?coach=CODE` (fire-and-forget) and `router.replace()`s to `/dashboard` (or `/admin`),
+  rendering a small "already signed in" hand-off instead of the form. Signing up with an email that
+  already exists (409) sets `emailTaken`, and the error block offers **Sign in with my account →**
+  → `/login?coach=CODE`; the footer "sign in" link forwards the code too, so the linking is never lost.
+- `frontend/app/join/[code]/page.tsx`: when the cached session `coachId` equals `preview.coachId` it
+  shows the confirmation card and auto-redirects to `/dashboard`; a `409 ALREADY_ASSIGNED` that carries
+  `coachId` (same coach) is treated as success, and any other failure keeps a "go to my dashboard"
+  escape. The invalid/expired card points a signed-in visitor to `/dashboard` instead of `/login`.
+- `frontend/lib/coach-invite.ts`: `applyInviteCode` now uses raw `fetch` (like `fetchInvitePreview`)
+  so the thrown error keeps the API `code`/`coachId` (`CoachInviteApplyError`), and it refreshes the
+  cached session (`setAuth`) with the new `coachId`/`coachName` — `getUserInfo()` exposes both now.
+- i18n: `registerPage.redirecting|emailTaken|emailTakenNoCoach|signInWithAccount`,
+  `joinPage.alreadyLinkedDesc` (en + es).
+- Validation: `cd frontend && npx tsc --noEmit` → clean. No backend/API changes.
+
 **Validation run**
 
 - `node --check` on every new/edited backend file — clean.

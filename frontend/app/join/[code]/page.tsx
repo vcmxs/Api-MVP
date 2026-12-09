@@ -1,15 +1,16 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
-import { useParams } from "next/navigation"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useParams, useRouter } from "next/navigation"
 import Link from "next/link"
 import { AlertCircle, CheckCircle2, Loader2, UserPlus } from "lucide-react"
 import { useT } from "@/lib/i18n"
-import { getToken } from "@/lib/api"
-import { applyInviteCode, fetchInvitePreview, type CoachInvitePreview } from "@/lib/coach-invite"
+import { getToken, getUserInfo } from "@/lib/api"
+import { applyInviteCode, fetchInvitePreview, type CoachInviteApplyError, type CoachInvitePreview } from "@/lib/coach-invite"
 
 export default function JoinPage() {
   const { t } = useT()
+  const router = useRouter()
   const params = useParams<{ code: string | string[] }>()
   const rawCode = Array.isArray(params?.code) ? params.code[0] : params?.code
   const code = (rawCode ?? "").toString().toUpperCase()
@@ -19,11 +20,29 @@ export default function JoinPage() {
   const [error, setError] = useState("")
   const [applying, setApplying] = useState(false)
   const [linked, setLinked] = useState(false)
+  const [alreadyLinked, setAlreadyLinked] = useState(false)
   const [hasSession, setHasSession] = useState(false)
+  const [sessionCoachId, setSessionCoachId] = useState<number | null>(null)
 
   useEffect(() => {
     setHasSession(Boolean(getToken()))
+    const info = getUserInfo()
+    setSessionCoachId(info?.coachId != null ? Number(info.coachId) : null)
   }, [])
+
+  // A repeat visit to the invite link must end on the dashboard, not on a red
+  // "already assigned" error. Both the confirmation card and this timer keep a
+  // single exit path so the wording never drifts between the two branches.
+  const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => () => {
+    if (redirectTimer.current) clearTimeout(redirectTimer.current)
+  }, [])
+
+  const scheduleDashboard = useCallback((delay = 1600) => {
+    if (redirectTimer.current) clearTimeout(redirectTimer.current)
+    redirectTimer.current = setTimeout(() => router.replace("/dashboard"), delay)
+  }, [router])
 
   useEffect(() => {
     if (!code) {
@@ -44,6 +63,19 @@ export default function JoinPage() {
     return () => { cancelled = true }
   }, [code])
 
+  // The session already says which coach this account belongs to (the JWT
+  // payload hydrates `coachId`), so a second open of the same invite needs no
+  // round-trip: show the confirmation and head to the dashboard.
+  const alreadyCoach = hasSession && preview?.coachId != null && sessionCoachId != null
+    && Number(preview.coachId) === sessionCoachId
+
+  useEffect(() => {
+    if (!alreadyCoach) return
+    setAlreadyLinked(true)
+    setLinked(true)
+    scheduleDashboard()
+  }, [alreadyCoach, scheduleDashboard])
+
   const handleLinkAccount = useCallback(async () => {
     setApplying(true)
     setError("")
@@ -51,11 +83,22 @@ export default function JoinPage() {
       await applyInviteCode(code)
       setLinked(true)
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : t("joinPage.errorGeneric"))
+      const inviteError = err as CoachInviteApplyError
+      // ALREADY_ASSIGNED only carries a coachId when the account is linked to
+      // *this* coach — i.e. the user simply reopened the invite link. Treat it
+      // as success; the other variant (already has another coach) stays an
+      // error, but the error block below still offers the dashboard.
+      if (inviteError.code === "ALREADY_ASSIGNED" && inviteError.coachId) {
+        setAlreadyLinked(true)
+        setLinked(true)
+        scheduleDashboard()
+      } else {
+        setError(err instanceof Error ? err.message : t("joinPage.errorGeneric"))
+      }
     } finally {
       setApplying(false)
     }
-  }, [code]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [code, scheduleDashboard]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const cardStyle: React.CSSProperties = {
     background: "rgba(255,255,255,0.03)",
@@ -177,7 +220,9 @@ export default function JoinPage() {
                 {t("joinPage.linkedTitle")}
               </h3>
               <p style={{ color: "#8892A4", fontSize: "14px", margin: "0 0 20px", lineHeight: "1.5" }}>
-                {t("joinPage.linkedDesc").replace("{coach}", coachName)}
+                {alreadyLinked
+                  ? t("joinPage.alreadyLinkedDesc").replace("{coach}", coachName)
+                  : t("joinPage.linkedDesc").replace("{coach}", coachName)}
               </p>
               <Link href="/dashboard" style={primaryButtonStyle}>{t("joinPage.goToDashboard")}</Link>
             </div>
@@ -190,7 +235,10 @@ export default function JoinPage() {
               <p style={{ color: "#8892A4", fontSize: "14px", margin: "0 0 20px", lineHeight: "1.5" }}>
                 {preview?.message ?? (error || t("joinPage.invalidDesc"))}
               </p>
-              <Link href="/login" style={secondaryButtonStyle}>{t("joinPage.backToLogin")}</Link>
+              {/* A signed-in visitor has nothing to do on the login form. */}
+              <Link href={hasSession ? "/dashboard" : "/login"} style={secondaryButtonStyle}>
+                {hasSession ? t("joinPage.goToDashboard") : t("joinPage.backToLogin")}
+              </Link>
             </div>
           ) : (
             <div>
@@ -213,6 +261,16 @@ export default function JoinPage() {
                   <AlertCircle size={16} style={{ flexShrink: 0, marginTop: "1px" }} />
                   <span>{error}</span>
                 </div>
+              )}
+
+              {/* Whatever the reason the link failed, a signed-in user must be
+                  able to get back to their own account instead of staying here. */}
+              {error && hasSession && (
+                <p style={{ margin: "0 0 14px", textAlign: "center" }}>
+                  <Link href="/dashboard" style={{ color: "#00C4FF", fontSize: "13px", fontWeight: "700", textDecoration: "none" }}>
+                    {t("joinPage.goToDashboard")} →
+                  </Link>
+                </p>
               )}
 
               {isFull ? (
