@@ -33,7 +33,8 @@ import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import type { AgendaWorkout } from "./workout-row"
 import type { RawNotification } from "@/lib/notifications"
 import { getNotificationTarget } from "@/lib/notification-target"
-import { useLastSessionHistory } from "@/lib/use-last-session-history"
+import { usePreviousSessionLogs, type PreviousSession } from "@/lib/use-last-session-history"
+import { PreviousSessionChips, PreviousSessionDetail } from "./previous-session-chips"
 import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
@@ -406,18 +407,76 @@ function WorkoutCard({ workout, onClick, onDelete, onAssign, isExpired }: {
 
 // ── Set log row (interactive) ─────────────────────────────────────────────
 
-function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory, readOnly = false }: {
+/**
+ * The "Anterior" cell: what this same set moved in the previous session and,
+ * under it, the effort it was reported with (RPE/RIR), painted with the shared
+ * scale.
+ *
+ * Three short lines instead of the old single line: the track is `max-content` in
+ * a seven-column template, so stacking is what keeps `RPE 8` from squeezing peso
+ * and reps out of a 360px phone. A session logged without effort prints only the
+ * load, and a set with no history keeps the old grey dash.
+ */
+function AnteriorCell({ load, rpe, rir, tone = "#00ffff" }: {
+  /** Compact `62.5×12`, already formatted; missing when there is no history. */
+  load?: string
+  rpe?: number | null
+  rir?: number | null
+  /** Colour of the load line: cyan with history, grey while the set is editable. */
+  tone?: string
+}) {
+  const { t } = useT()
+  return (
+    <span className="flex min-w-0 flex-col items-center justify-center gap-0.5 text-center text-[10px] font-bold leading-tight tabular-nums">
+      <span className="whitespace-normal break-words" style={{ color: load ? tone : "#444444" }}>
+        {load ?? "—"}
+      </span>
+      {rpe != null && (
+        <span className="text-[8px]" style={{ color: rpeColor(rpe) ?? "#555555" }}>
+          {t.workouts.rpeLabel} {formatEffort("rpe", rpe)}
+        </span>
+      )}
+      {rir != null && (
+        <span className="text-[8px]" style={{ color: rirColor(rir) ?? "#555555" }}>
+          {t.workouts.rirLabel} {formatEffort("rir", rir)}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, readOnly = false }: {
   setNumber: number
   log: ApiSetLog | undefined
   exercise: ApiExercise
   workoutId: number
   onRefresh: () => void
-  lastHistory?: string
+  /** The exercise's previous session: the load, effort and popup of this set. */
+  previous?: PreviousSession
   /** Viewer is not the trainee this session belongs to (or it is completed). */
   readOnly?: boolean
 }) {
   const isDone = !!(log?.completed || log?.is_completed)
   const { t } = useT()
+  // The same set, last session: its load (the "Anterior" value) and the effort it
+  // was reported with, both out of the session the caller already fetched — no
+  // second request and no second grouping rule.
+  const prevSet = previous?.sets.find(set => set.setNumber === setNumber)
+  const lastHistory = prevSet ? `${formatDecimal(prevSet.weight)}×${prevSet.reps}` : undefined
+  // All three variants of this row paint the same cell, so it is built once: the
+  // load on top, the previous effort under it, and the whole popup — tapping any
+  // "Anterior" cell opens the session that value came from.
+  const anteriorCell = (tone?: string) => (
+    <PreviousSessionDetail
+      exerciseName={exercise.name}
+      date={previous?.date ?? null}
+      sets={previous?.sets ?? []}
+      weightUnit={exercise.weight_unit ?? exercise.weightUnit}
+      triggerClassName="min-w-0 rounded px-0.5 py-0.5 transition-colors hover:bg-white/[0.05] active:bg-white/[0.08]"
+    >
+      <AnteriorCell load={lastHistory} rpe={prevSet?.rpe} rir={prevSet?.rir} tone={tone} />
+    </PreviousSessionDetail>
+  )
   const weightUnit = exercise.weight_unit ?? exercise.weightUnit
   const weightLabel = weightColumnLabel(exercise, t)
   // Effort columns exist only when the plan asked the trainee for them.
@@ -539,7 +598,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
     return (
       <div className={cn(grid, "rounded-lg px-2 py-2 sm:px-3")} style={{ backgroundColor: isDone ? "rgba(0,255,136,0.06)" : "rgba(255,255,255,0.03)" }}>
         <span className="truncate text-sm font-bold" style={{ color: isDone ? "#00ff88" : "#888888" }}>{setNumber}</span>
-        <span className="whitespace-normal break-words text-center text-[10px] font-bold leading-tight tabular-nums" style={{ color: lastHistory ? "#00ffff" : "#444444" }}>{lastHistory ?? "—"}</span>
+        {anteriorCell()}
         <span className="truncate text-center text-sm font-medium text-white" title={roWeight != null ? formatLoad(roWeight, weightUnit, t.workouts.loadPlates) : undefined}>{roWeightCell}</span>
         <span className="truncate text-center text-sm font-medium text-white">{roReps ?? "—"}</span>
         {showRpe && (
@@ -569,7 +628,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
     return (
       <div className={cn(grid, "rounded-lg px-2 py-2 sm:px-3")} style={{ backgroundColor: "rgba(0,255,136,0.06)" }}>
         <span className="truncate text-sm font-bold text-[#00ff88]">{setNumber}</span>
-        <span className="whitespace-normal break-words text-center text-[10px] font-bold leading-tight tabular-nums" style={{ color: lastHistory ? "#00ffff" : "#444444" }}>{lastHistory ?? "—"}</span>
+        {anteriorCell()}
         <span className="truncate text-center text-sm font-medium text-white" title={w != null ? formatLoad(w, weightUnit, t.workouts.loadPlates) : undefined}>{weightCell}</span>
         <span className="truncate text-center text-sm font-medium text-white">{r ?? "—"}</span>
         {showRpe && (
@@ -598,7 +657,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, lastHistory
   return (
     <div className={cn(grid, "rounded-lg px-2 py-1.5 sm:px-3")} style={{ backgroundColor: "rgba(255,255,255,0.03)" }}>
       <span className="truncate text-sm font-bold text-[#888888]">{setNumber}</span>
-      <span className="whitespace-normal break-words text-center text-[10px] font-bold leading-tight tabular-nums text-[#555555]">{lastHistory ?? "—"}</span>
+      {anteriorCell("#555555")}
       <NumberField
         value={weight}
         onChange={(next) => { userEdited.current = true; setWeight(next) }}
@@ -797,7 +856,8 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
   /** Colour of the run this row belongs to: cyan bi-serie, red superset. */
   accent?: string
 }) {
-  const lastHistory = useLastSessionHistory(exercise.name, workoutDate, traineeId)
+  // One request fills the "Anterior" cell of every set — load, effort and popup.
+  const previous = usePreviousSessionLogs(exercise.name, workoutDate, traineeId)
   const isCardio = !!(exercise.is_cardio || exercise.isCardio)
   // Superset members carry their own effort flags, so each table decides.
   const showRpe = !!Number(exercise.track_rpe ?? exercise.trackRpe ?? 0)
@@ -854,7 +914,7 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
            exercise={exercise}
            workoutId={workoutId}
            onRefresh={onRefresh}
-           lastHistory={lastHistory[setNum]}
+           previous={previous}
            readOnly={readOnly}
          />
       )}
@@ -957,7 +1017,8 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
   const completedCount = countCompletedSets(exercise.logs, rowCount)
   const targetWeight = exercise.target_weight ?? exercise.targetWeight
   const isCardio = !!(exercise.is_cardio || exercise.isCardio)
-  const lastHistory = useLastSessionHistory(exercise.name, workoutDate, traineeId)
+  // One request fills the "Anterior" cell of every set — load, effort and popup.
+  const previous = usePreviousSessionLogs(exercise.name, workoutDate, traineeId)
   const { t } = useT()
   const isComplete = completedCount === rowCount && rowCount > 0
   // Only exercises whose plan asked for effort get the extra columns.
@@ -1035,7 +1096,7 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
               exercise={exercise}
               workoutId={workoutId}
               onRefresh={onRefresh}
-              lastHistory={lastHistory[setNum]}
+              previous={previous}
               readOnly={readOnly}
             />
           )
@@ -1479,8 +1540,6 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
   reorderArrows?: ReactNode
 }) {
   const { t } = useT()
-  const lastHistory = useLastSessionHistory(ex.name)
-  const historyEntries = Object.entries(lastHistory).sort((a, b) => Number(a[0]) - Number(b[0]))
 
   return (
     <div className="rounded-2xl border border-white/[0.08] bg-[#161b22] p-4">
@@ -1507,15 +1566,8 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-4 w-4" /></button>
       </div>
 
-      {historyEntries.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[9px] font-bold uppercase tracking-wider text-[#444]">{t.programs.last}</span>
-          {historyEntries.map(([setNum, val]) => (
-            <span key={setNum} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-[#888888]" style={{ backgroundColor: "rgba(255,255,255,0.05)" }}>
-              {val}
-            </span>
-          ))}
-        </div>
+      {!ex.isCardio && ex.name && (
+        <PreviousSessionChips exerciseName={ex.name} weightUnit={ex.weightUnit} />
       )}
 
       {ex.isCardio ? (

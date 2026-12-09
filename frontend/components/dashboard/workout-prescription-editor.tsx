@@ -6,7 +6,6 @@ import { NumberField } from "@/components/ui/number-field"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-import { useLastSessionHistory } from "@/lib/use-last-session-history"
 import {
   buildPrescriptionPayload,
   countLoggedSets,
@@ -20,48 +19,10 @@ import {
 import { ExercisePickerSheet, type PickedExercise } from "./exercise-picker-sheet"
 import { EffortFields } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
+import { PreviousSessionChips } from "./previous-session-chips"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, useExerciseReorder,
 } from "./exercise-reorder"
-
-/**
- * The trainee's load in the previous session of one exercise, one chip per set.
- *
- * Its own component because hooks cannot be called inside the `draft.map` that
- * renders the rows, and because each row needs its own exercise. It renders
- * nothing until there is history, so a brand-new exercise does not flash an
- * empty "Anterior" label.
- */
-function PreviousSessionChips({ exerciseName, workoutDate, subjectId }: {
-  exerciseName: string
-  /** Day of the routine being edited; history is the session before it. */
-  workoutDate?: string
-  /** Whose logs to read (the assigned trainee), defaulting to the signed-in user. */
-  subjectId?: number
-}) {
-  const { t } = useT()
-  const history = useLastSessionHistory(exerciseName, workoutDate, subjectId)
-  const entries = Object.entries(history).sort((a, b) => Number(a[0]) - Number(b[0]))
-  if (entries.length === 0) return null
-
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-      <span className="text-[9px] font-bold uppercase tracking-wider text-[#555555]">
-        {t.workouts?.lastColumn || "Last"}
-      </span>
-      {entries.map(([setNum, value]) => (
-        <span
-          key={setNum}
-          title={`${t.workouts?.setColumn || "Set"} ${setNum}`}
-          className="rounded px-1.5 py-0.5 text-[9px] font-bold"
-          style={{ backgroundColor: "rgba(0,255,255,0.08)", color: "#00ffff" }}
-        >
-          {value}
-        </span>
-      ))}
-    </div>
-  )
-}
 
 /**
  * In-place prescription editor.
@@ -273,13 +234,16 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
               </div>
 
               {/* What the trainee lifted last time — the same "Anterior" the
-                  read-only table shows, so retuning a load does not mean leaving
-                  the sheet to check history. Cardio has no load to compare. */}
+                  read-only table shows, plus the RPE/RIR each of those sets was
+                  reported with and a tap-through to the whole session — so
+                  retuning a load does not mean leaving the sheet to check
+                  history. Cardio has no load to compare. */}
               {!row.isCardio && (
                 <PreviousSessionChips
                   exerciseName={row.name}
                   workoutDate={workoutDate}
                   subjectId={historyUserId}
+                  weightUnit={row.weightUnit}
                 />
               )}
 

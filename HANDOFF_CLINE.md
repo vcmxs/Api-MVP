@@ -1011,8 +1011,129 @@ sheet open, and the day must disappear from the list after confirming. Then *Edi
 history: the "Anterior" chips must match the read-only table (also in EN, and for an exercise with no
 history, which should show no chips, and a cardio row, which should never show them).
 
+**Previous session effort (`2026-12-08`).** The "Anterior" chips answered *how much*, not *how hard*.
+`use-last-session-history.ts` now exposes `usePreviousSessionLogs()`, which returns the whole session —
+`{ date, sets: [{ setNumber, weight, reps, weightUnit, rpe, rir }] }` sorted by set number — and
+`useLastSessionHistory()` shrank to a `useMemo` wrapper that reproduces the old `62.5×12` map, so
+`workouts-view.tsx` and `SetLogRow` are untouched. The chips moved into
+`frontend/components/dashboard/previous-session-chips.tsx`: under the load row a **RPE** row and a
+**RIR** row print one chip per set with the value's own colour from `lib/intensity` (`RIR -1` → "F"),
+and only for the effort the session actually recorded, so a routine logged without tracking renders
+exactly as before. The block is now a `Popover` trigger: tapping it opens the session's date
+(`YYYY-MM-DD` parsed at local midnight, the `parseSetDate` rule) and one line per set
+(`62.5kg × 12 · RPE 8 · RIR 2`). `PopoverContent` needs `z-[300] pointer-events-auto` — the editor is
+hosted by a Radix sheet at z-200 and the modal layer disables body pointers — and the trigger carries
+`data-no-long-press`, which `exercise-reorder.tsx` already honours, so a slow tap no longer turns into
+a row drag. New i18n keys: `workouts.previousSessionTitle` / `previousSessionOn` / `previousSessionTap`
+/ `previousSessionNoEffort`. No API, schema or payload change.
+
+Pending browser QA for this half: an exercise with RPE/RIR in its previous session must show both rows
+with the scale colours (gold for RPE 8, green for RIR 2, red for RIR 0 / `F`), an exercise logged
+without tracking must show only the cyan load chips, and on a phone the popup must open on a slow tap
+without the card starting to drag.
+
+**Previous session date — "the chips do not update" (`2026-12-08`).** QA filled in *last week's* routine
+today, opened this week's and found the "Anterior" column unchanged (and, on the read-only table, only
+the loads). Root cause was in the selector, not in the new effort fields: `exercise_logs.completed_at` is
+the instant a set was ticked (`DEFAULT CURRENT_TIMESTAMP`), and `getProgression` mapped
+`date: completed_at || scheduled_date`, so a back-filled session carried *today's* date. The hook picked
+`newest group < workoutDate`, "today" is never `< today`, so the session was skipped and the column fell
+back to some older single set (`0×10`, sets 2–3 empty — exactly what the screenshots showed).
+
+`getProgression` now also returns `scheduledDate` (`TO_CHAR(wp.scheduled_date, 'YYYY-MM-DD')`, so
+node-pg cannot turn the `DATE` into UTC midnight), `ORDER BY completed_at, scheduled_date, set_number`
+for stable output, and `date` is untouched — the Progression chart and `programs-view` keep reading the
+same field. `use-last-session-history.ts` treats a session as **the `workout_plans` row**: one bucket per
+`workoutPlanId`, dated by `dayKey(scheduledDate ?? date ?? completed_at)` (`parseSetDate` underneath, so
+nothing shifts a day), sets in a `Map<setNumber, …>` so a duplicate log row collapses, and the winner is
+the newest day strictly before `dayKey(workoutDate)` — ties broken by set count, then `completed_at`, and a
+skipped week falls back to the last routine that has logs. `historyMapFromSets()` is exported so a screen
+that already holds the session can build the compact map without a second hook; `useLastSessionHistory()`
+is still that wrapper, unchanged for its callers.
+
+The read-only set table prints the same information where it belongs — **inside the "Anterior" cell of each
+set**, not in a block under the headers. `SetLogRow` now receives the whole `PreviousSession` (the one
+`ExerciseSetSection` and the superset rows already fetched with `usePreviousSessionLogs`, so still one
+request per exercise), derives the set with the same number, and paints `AnteriorCell`: the compact
+`62.5×12` on top and, under it, `RPE 8` and `RIR 2` in `text-[8px]`, each with the colour of
+`lib/intensity` (`RIR -1` prints as "F"). The three lines are stacked on purpose: the history track is
+`max-content` in the seven-column template, so a single `RPE 8 · RIR 2` line would eat the width peso and
+reps need on a 360px phone. Every one of those cells is wrapped in the new `PreviousSessionDetail`
+(`previous-session-chips.tsx`), the popup extracted out of the old block: tapping any "Anterior" value
+opens the session that value came from (date plus one line per set). It renders its children untouched
+while there is no history, so an empty set stays a plain grey dash instead of a button that opens nothing.
+`PreviousSessionChipsView` and its `showLoads` prop are gone; `PreviousSessionChips` keeps the editor's
+block (loads + RPE row + RIR row) on top of the same popup, because the prescription editor has no rows
+per set to hang the effort on. `trainee-detail.tsx`'s own copy of the selector keeps the `scheduledDate`
+fix (it had the identical bug).
+
+Validation: `cd frontend && npx tsc --noEmit` clean and `npm run build` (Next 16.2.0, Turbopack) compiles
+all 16 routes.
+
+Pending browser QA: the routine of 2026-12-07 (session filled in on the 8th) must show the previous one
+(2026-11-30) as `10.5×10` + `RPE 8` / `RIR 2` in the "Anterior" cell of set 1, `0×10` + `RPE 5` / `RIR 2`
+on set 2 and `0×10` + `RPE 8` / `RIR 2` on set 3 — in the coach's read-only view and in the trainee's own
+session alike; tapping any of those cells must open "30 nov 2026" with one line per set; a set logged
+without effort must print only its load; an exercise with no history must keep the grey dash and not be
+tappable; a week with no logs must fall back to the last routine that has them; the editor's own block
+must be unchanged (loads + effort rows); and a cardio exercise must show neither table nor recap.
+
+
+
 compile. `npm run lint` in `frontend` is broken independently of this change: `eslint .` resolves
 ESLint 10 while the project has no `eslint.config.*`.
+
+**Previous session, one block everywhere (`2026-12-09`).** The `PreviousSessionChips` block — cyan
+loads, an RPE row, an RIR row and the dated popup — was the *only* previous-session view that got the
+`scheduledDate` fix, because the other three surfaces each carried their own copy of the fetch and all of
+them still grouped the API rows by `date`/`completed_at`. That is why the same exercise showed the right
+session in the routine editor and nothing (or last month) in the builders. The three copies are gone:
+
+1. `assign-workout-modal.tsx` — `BuilderRow`'s `lastHistory` block plus the `lastSessionLogs` state and the
+   `useEffect` that fired one request per named exercise on every keystroke of `buildExercises` (gray
+   `#888888` chips, no effort, no popup).
+2. `programs-view.tsx` — the `PlanDayEditorSheet` recap (purple `#a78bfa` chips with a "Ninguno"
+   placeholder and a spinner) and the `AssignPlanModal` `lastLogsMap`/`historyLoading` state + its effect,
+   which walked every exercise of the expanded day and mutated a closure it then re-set.
+3. `workouts-view.tsx` — `ExerciseRow`'s gray chips, the last caller of `useLastSessionHistory()`.
+
+Every row now mounts the shared block with its exercise name, the routine's day and the load unit
+(`weightUnit`), so a coach sees the same numbers, the same colours and the same popup in all four places;
+`usePreviousSessionLogs()` is the only selector in the app and the now-callerless `useLastSessionHistory()`
+/ `historyMapFromSets()` were deleted from `frontend/lib/use-last-session-history.ts` (its imports
+`useMemo` and `formatDecimal` went with them).
+
+Whose logs, per surface (`subjectId ?? getUserInfo().id` inside the hook):
+
+- **Assign workout** → `preselectedTraineeId ?? selectedTrainee?.id`. The trainee list already offers the
+  coach themselves (`«… (Me)»`), so assigning a routine to yourself keeps your own history; edit mode seeds
+  `selectedTrainee` from `editWorkout.traineeId`, so the plan owner's logs are used there too.
+- **Plan day editor** → `trainee.id`, and the block is skipped entirely while no trainee is selected: a day
+  that is about to be assigned to somebody else must not be prefilled from the coach's own numbers.
+- **Template builders** (`BuilderRow` in `programs-view`, `ExerciseRow` in `workouts-view`, the
+  `WorkoutPickerPanel` create mode) → `userId`, i.e. exactly the behaviour they had.
+
+Date cutoff: the assign flow renders the builder before the date step, so it passes
+`format(scheduledDate, "yyyy-MM-dd")` (today until the picker moves); the day editor passes the plan's
+`startDate`, already `YYYY-MM-DD`; the templates pass nothing, so the cutoff is today. Cardio rows never
+mount the block (their logs are duration-only, not load × reps).
+
+Deviation from the agreed plan: `WorkoutPickerPanel` gained no `historySubjectId`. It is mounted only by
+the plan builder (`PlanBuilderSheet`), which has no trainee yet, so its create mode keeps reading the
+coach's own logs through the `userId` prop it already received.
+
+Validation: `cd frontend && npx tsc --noEmit` clean, `npm run build` (Next 16.2.0, Turbopack) compiles and
+type-checks all 16 routes.
+
+Pending browser QA, one pass per surface: a trainee with history shows loads + RPE/RIR rows and the popup
+date; *Me* shows the coach's own logs; a trainee with no history shows nothing at all (no gap, no
+placeholder); a cardio row shows nothing; the day editor stays empty until a trainee is chosen; and
+`trainee-detail.tsx`'s "Anterior" column is untouched (still load-only — logged as the follow-up below).
+
+Follow-up, out of scope here: `trainee-detail.tsx` (§ around lines 1258/1428) still prints only the load in
+its "Anterior" column; it should reuse `PreviousSessionDetail` the way `workouts-view.tsx` does.
+
+
 
 **Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
 

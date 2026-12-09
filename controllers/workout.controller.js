@@ -974,6 +974,11 @@ exports.getProgression = async (req, res) => {
             return {
 
                 date: log.completed_at || log.scheduled_date,
+                // `completed_at` is when the set was ticked, which for a session
+                // filled in late is *not* the day of the routine. The front-end
+                // picks the "previous session" by `scheduledDate` so back-filled
+                // logs still belong to the week they were prescribed for.
+                scheduledDate: log.scheduled_date || null,
                 weight,
                 weightUnit,
                 reps: log.reps_completed,

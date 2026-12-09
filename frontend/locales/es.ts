@@ -423,6 +423,12 @@ const es: TranslationKeys = {
     rirHint: "Repeticiones que quedan al terminar la serie (0 = ninguna).",
     effortHint: "Pídele al alumno que registre cuán duro sintió cada serie.",
     targetEffort: "Esfuerzo:",
+    // La sesión anterior del alumno en un ejercicio, en el editor de la
+    // prescripción (chips compactos de "Anterior" más el popup al tocar).
+    previousSessionTitle: "Sesión anterior",
+    previousSessionOn: "Registrada el {date}",
+    previousSessionTap: "Ver todas las series de la sesión anterior",
+    previousSessionNoEffort: "En esa sesión no se registró RPE/RIR.",
     assignTo: "Asignar a Alumno",
     statusCompleted: "COMPLETADA",
     statusInProgress: "EN CURSO",
@@ -596,8 +602,6 @@ const es: TranslationKeys = {
     reps: "Reps",
     weightKg: "Peso (kg)",
     durationMin: "Duración (min)",
-    last: "Anterior",
-    none: "Ninguno",
     cardio: "Cardio",
     biSerie: "BI-SERIE",
     superset: "SUPERSET",

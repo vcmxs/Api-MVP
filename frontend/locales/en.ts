@@ -421,6 +421,12 @@ const en = {
     rirHint: "Reps left in the tank at the end of the set (0 = none left).",
     effortHint: "Ask the trainee to report how hard each set felt.",
     targetEffort: "Effort:",
+    // The trainee's previous session of one exercise, in the prescription editor
+    // (compact "Last" chips plus the tap-through popup).
+    previousSessionTitle: "Previous session",
+    previousSessionOn: "Recorded {date}",
+    previousSessionTap: "See every set of the previous session",
+    previousSessionNoEffort: "That session had no RPE/RIR recorded.",
     assignTo: "Assign to Trainee",
     statusCompleted: "COMPLETED",
     statusInProgress: "IN PROGRESS",
@@ -594,8 +600,6 @@ const en = {
     reps: "Reps",
     weightKg: "Weight (kg)",
     durationMin: "Duration (min)",
-    last: "Last",
-    none: "None",
     cardio: "Cardio",
     biSerie: "BI-SERIE",
     superset: "SUPERSET",

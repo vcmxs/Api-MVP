@@ -389,13 +389,17 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
     let pending = detailWorkout.exercises.length
     for (const ex of detailWorkout.exercises) {
       if (!ex.name) { pending--; continue }
-      apiFetch<{ progression?: { date?: string; completed_at?: string; setNumber?: number; set_number?: number; weight?: number; weight_used?: number; weightUsed?: number; reps?: number; reps_completed?: number; repsCompleted?: number; weightUnit?: string; weight_unit?: string }[] }>(
+      apiFetch<{ progression?: { date?: string; completed_at?: string; scheduledDate?: string | null; setNumber?: number; set_number?: number; weight?: number; weight_used?: number; weightUsed?: number; reps?: number; reps_completed?: number; repsCompleted?: number; weightUnit?: string; weight_unit?: string }[] }>(
         `/workout-plans/users/${trainee.id}/progression?exercise=${encodeURIComponent(ex.name)}`
       ).then(d => {
         const rawLogs = d.progression ?? []
         const byDate: Record<string, typeof rawLogs> = {}
         for (const l of rawLogs) {
-          const date = (l.date || l.completed_at || "").split("T")[0] || "unknown"
+          // `scheduledDate` is the day of the routine, `date`/`completed_at` the
+          // moment the set was ticked. A session back-filled today has today's
+          // `completed_at`, so keying on it made last week's workout look like
+          // this one and the column fell back to an older session.
+          const date = (l.scheduledDate || l.date || l.completed_at || "").split("T")[0] || "unknown"
           ;(byDate[date] ??= []).push(l)
         }
         const targetDate = Object.keys(byDate).sort((a, b) => b.localeCompare(a)).find(d => d < workoutDate)

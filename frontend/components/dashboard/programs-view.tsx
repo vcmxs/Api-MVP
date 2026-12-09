@@ -11,7 +11,7 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { NumberField } from "@/components/ui/number-field"
 import { cn, getLocalISOString } from "@/lib/utils"
-import { formatDecimal, formatLoad, normalizeLoadUnit, toFiniteNumber, type LoadUnit } from "@/lib/format"
+import { formatLoad, normalizeLoadUnit, toFiniteNumber, type LoadUnit } from "@/lib/format"
 import { format } from "date-fns"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
@@ -20,6 +20,7 @@ import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
+import { PreviousSessionChips } from "./previous-session-chips"
 import { AssignWorkoutModal } from "./assign-workout-modal"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
@@ -653,6 +654,7 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
   onChange: (id: string, field: keyof BuilderEx, value: string | number) => void
   onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void; onPick: (id: string) => void
+  /** Owner of the logs the row reads: the coach, since a template has no trainee yet. */
   userId?: number
   dragHandle?: ReactNode
   reorderArrows?: ReactNode
@@ -661,7 +663,6 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
   const [rawSets, setRawSets] = useState(String(ex.sets))
   const [rawReps, setRawReps] = useState(String(ex.reps))
   const [rawWeight, setRawWeight] = useState(String(ex.weight))
-  const [lastHistory, setLastHistory] = useState<Record<number, string>>({})
   /**
    * The note box reads a clean draft out of the stored value (which may be the
    * JSON note history), but once the coach types it must show the raw text:
@@ -675,36 +676,6 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
   useEffect(() => { setRawSets(String(ex.sets)) }, [ex.sets])
   useEffect(() => { setRawReps(String(ex.reps)) }, [ex.reps])
   useEffect(() => { setRawWeight(String(ex.weight)) }, [ex.weight])
-
-  // Fetch last session history when exercise name is set
-  useEffect(() => {
-    if (!ex.name || !userId) return
-    setLastHistory({})
-    apiFetch<{ progression?: { date?: string; completed_at?: string; setNumber?: number; set_number?: number; weight?: number; weight_used?: number; weightUsed?: number; reps?: number; reps_completed?: number; repsCompleted?: number; weightUnit?: string; weight_unit?: string }[] }>(
-      `/workout-plans/users/${userId}/progression?exercise=${encodeURIComponent(ex.name)}`
-    ).then(d => {
-      const rawLogs = d.progression ?? []
-      if (!rawLogs.length) return
-      const byDate: Record<string, typeof rawLogs> = {}
-      for (const l of rawLogs) {
-        const date = (l.date || l.completed_at || "").split("T")[0] || "unknown"
-        ;(byDate[date] ??= []).push(l)
-      }
-      const latest = Object.keys(byDate).sort((a, b) => b.localeCompare(a))[0]
-      if (!latest) return
-      const map: Record<number, string> = {}
-      for (const l of byDate[latest]) {
-        const setNum = l.setNumber ?? l.set_number
-        const w = l.weight ?? l.weightUsed ?? l.weight_used
-        const r = l.reps ?? l.repsCompleted ?? l.reps_completed
-        const unit = l.weightUnit ?? l.weight_unit ?? "kg"
-        if (setNum != null && w != null && r != null) map[setNum] = `${formatLoad(w, unit, t.workouts.loadPlates)}×${r}`
-      }
-      setLastHistory(map)
-    }).catch(() => {})
-  }, [ex.name, userId]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const historyEntries = Object.entries(lastHistory).sort((a, b) => Number(a[0]) - Number(b[0]))
 
   const commitNum = (field: "sets" | "reps" | "weight", raw: string, max: number) => {
     const n = Math.min(max, Math.max(0, parseFloat(raw) || 0))
@@ -731,13 +702,8 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-3.5 w-3.5" /></button>
       </div>
-      {historyEntries.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[9px] font-bold uppercase tracking-wider text-[#555]">{t.programs.last}</span>
-          {historyEntries.map(([setNum, val]) => (
-            <span key={setNum} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-[#888]" style={{ backgroundColor: "rgba(167,139,250,0.1)" }}>{val}</span>
-          ))}
-        </div>
+      {!ex.isCardio && ex.name && (
+        <PreviousSessionChips exerciseName={ex.name} subjectId={userId} weightUnit={ex.weightUnit} />
       )}
       <div className={cn("grid gap-2", ex.isCardio ? "grid-cols-2" : "grid-cols-3")}>
         <div>
@@ -1418,15 +1384,15 @@ const withEffort = (ex: PlanDayExercise, patch: EffortPatch): PlanDayExercise =>
   ...(patch.rir !== undefined ? { rir: patch.rir } : {}),
 })
 
-function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee, lastLogs, historyLoading, pickerOpen, onPickerOpenChange, onAddExercise }: {
+function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee, workoutDate, pickerOpen, onPickerOpenChange, onAddExercise }: {
   open: boolean
   title: string
   exercises: PlanDayExercise[]
   onChange: (updated: PlanDayExercise[]) => void
   onClose: () => void
   trainee: AssignTrainee | null
-  lastLogs: Record<string, Record<number, string>>
-  historyLoading: boolean
+  /** First day of the plan (`YYYY-MM-DD`): history is the session before it. */
+  workoutDate?: string
   pickerOpen: boolean
   onPickerOpenChange: (open: boolean) => void
   onAddExercise: (picked: { name: string; isCardio: boolean }) => void
@@ -1505,19 +1471,13 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     <DragHandle index={i} reorder={reorder} className="mt-0.5" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-white">{ex.name}</p>
-                      {trainee && (
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <span className="text-[9px] font-bold uppercase tracking-wider text-[#555]">{t.programs.last}</span>
-                          {historyLoading ? (
-                            <span className="text-[9px] italic text-[#555]">{t.common.loading}</span>
-                          ) : lastLogs[ex.name] && Object.keys(lastLogs[ex.name]).length > 0 ? (
-                            Object.entries(lastLogs[ex.name]).sort((a, b) => Number(a[0]) - Number(b[0])).map(([setNum, val]) => (
-                              <span key={setNum} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-[#a78bfa]" style={{ backgroundColor: "rgba(167,139,250,0.1)" }}>{val}</span>
-                            ))
-                          ) : (
-                            <span className="text-[9px] font-medium text-[#555]">{t.programs.none}</span>
-                          )}
-                        </div>
+                      {trainee && !(ex.isCardio ?? ex.is_cardio) && (
+                        <PreviousSessionChips
+                          exerciseName={ex.name}
+                          subjectId={trainee.id}
+                          workoutDate={workoutDate}
+                          weightUnit={ex.weightUnit ?? ex.weight_unit}
+                        />
                       )}
                     </div>
                   </div>
@@ -1667,62 +1627,6 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
   const [editedExercises, setEditedExercises] = useState<Map<number, PlanDayExercise[]>>(new Map())
   const [expandedDay, setExpandedDay] = useState<number | null>(null)
   const [pickerForCustomDay, setPickerForCustomDay] = useState<number | null>(null)
-  const [lastLogsMap, setLastLogsMap] = useState<Record<string, Record<number, string>>>({})
-  const [historyLoading, setHistoryLoading] = useState(false)
-
-  // Fetch history for the currently expanded workout's exercises
-  useEffect(() => {
-    if (expandedDay === null || !selectedTrainee) {
-      setLastLogsMap({}); setHistoryLoading(false)
-      return
-    }
-
-    setHistoryLoading(true)
-    const slot = localSchedule[expandedDay]
-    if (!slot) { setHistoryLoading(false); return }
-
-    const tid = getSlotWorkoutId(slot)
-    const workout = tid ? workoutCache.get(tid) : undefined
-    const exList = editedExercises.get(expandedDay) || workout?.exercises || slot.exercises || (slot as any).Exercises || (slot as any).workout_exercises || []
-
-    const map: Record<string, Record<number, string>> = {}
-    let pending = exList.length
-    if (pending === 0) { setLastLogsMap({}); setHistoryLoading(false); return }
-
-    for (const ex of exList) {
-      if (!ex.name) { pending--; if (pending === 0) setLastLogsMap({ ...map }); continue }
-      apiFetch<{ progression?: any[] }>(
-        `/workout-plans/users/${selectedTrainee.id}/progression?exercise=${encodeURIComponent(ex.name)}`
-      ).then(d => {
-        const rawLogs = d.progression ?? []
-        if (rawLogs.length === 0) return
-        const byDate: Record<string, any[]> = {}
-        for (const l of rawLogs) {
-          const date = (l.date || l.completed_at || "").split("T")[0] || "unknown"
-          ;(byDate[date] ??= []).push(l)
-        }
-        const latestDate = Object.keys(byDate).sort((a, b) => b.localeCompare(a))[0]
-        if (latestDate) {
-          const setMap: Record<number, string> = {}
-          for (const l of byDate[latestDate]) {
-            const setNum = l.setNumber ?? l.set_number
-            const w = l.weight ?? l.weightUsed ?? l.weight_used
-            const r = l.reps ?? l.repsCompleted ?? l.reps_completed
-            // Compact `62.5×12` to match the log table: the load unit is
-            // already implied by the exercise row it is shown next to.
-            if (setNum != null && w != null && r != null) setMap[setNum] = `${formatDecimal(w)}×${r}`
-          }
-          map[ex.name] = setMap
-        }
-      }).catch(() => {}).finally(() => {
-        pending--
-        if (pending === 0) {
-          setLastLogsMap({ ...map })
-          setHistoryLoading(false)
-        }
-      })
-    }
-  }, [expandedDay, selectedTrainee?.id, localSchedule, workoutCache, editedExercises]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Resolves a day's routine: server-side workouts come from `workoutCache`,
@@ -2170,8 +2074,7 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
             onChange={updated => setEditedExercises(m => { const n = new Map(m); n.set(expandedDay, updated); return n })}
             onClose={() => setExpandedDay(null)}
             trainee={selectedTrainee}
-            lastLogs={lastLogsMap}
-            historyLoading={historyLoading}
+            workoutDate={startDate}
             pickerOpen={pickerForCustomDay === expandedDay}
             onPickerOpenChange={next => setPickerForCustomDay(next ? expandedDay : null)}
             onAddExercise={({ name, isCardio }) => {

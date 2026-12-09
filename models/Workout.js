@@ -919,7 +919,12 @@ class Workout {
                 el.set_number,
                 el.rpe,
                 el.rir,
-                wp.scheduled_date,
+                -- The day the routine was scheduled for, as a bare YYYY-MM-DD:
+                -- node-pg turns a DATE into a JS Date and serialises it as UTC
+                -- midnight, which shows up as the previous day west of
+                -- Greenwich. Consumers group "the previous session" by this
+                -- day, so it has to survive the round trip untouched.
+                TO_CHAR(wp.scheduled_date, 'YYYY-MM-DD') AS scheduled_date,
                 wp.id as workout_plan_id
              FROM exercise_logs el
              JOIN exercises e ON el.exercise_id = e.id
@@ -930,7 +935,7 @@ class Workout {
                    AND t.status = 'published'
              WHERE wp.trainee_id = $1 
                AND (e.name ILIKE $2 OR t.name ILIKE $2)
-             ORDER BY el.completed_at ASC`,
+             ORDER BY el.completed_at ASC, wp.scheduled_date ASC, el.set_number ASC`,
             [userId, exerciseName, localeOrDefault(locale)]
         );
 

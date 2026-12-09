@@ -14,11 +14,12 @@ import { format } from "date-fns"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { getCoachNoteDraft } from "@/lib/exercise-notes"
 import { useT } from "@/lib/i18n"
-import { formatLoad, normalizeLoadUnit, type LoadUnit } from "@/lib/format"
+import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { isPaymentInactive } from "@/lib/trainee-payment"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
+import { PreviousSessionChips } from "./previous-session-chips"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -117,19 +118,21 @@ interface BuilderExercise {
 
 // ── Mini exercise row for the builder ─────────────────────────────────────
 
-function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, lastHistory, dragHandle, reorderArrows }: {
+function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, historySubjectId, workoutDate, dragHandle, reorderArrows }: {
   ex: BuilderExercise
   index: number
   onChange: (id: string, field: keyof BuilderExercise, value: string | number) => void
   onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void
   onPick: (id: string) => void
-  lastHistory?: Record<number, string>
+  /** Whose logs to read: the trainee being assigned, defaulting to the signed-in coach. */
+  historySubjectId?: number
+  /** Day of the assignment, so "previous" is the session scheduled before it. */
+  workoutDate?: string
   dragHandle?: ReactNode
   reorderArrows?: ReactNode
 }) {
   const { t } = useT()
-  const historyEntries = lastHistory ? Object.entries(lastHistory).sort((a, b) => Number(a[0]) - Number(b[0])) : []
 
   return (
     <div className="rounded-xl border border-white/[0.08] bg-[#0a0a0f] p-3">
@@ -146,13 +149,13 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, las
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-3.5 w-3.5" /></button>
       </div>
-      {historyEntries.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[9px] font-bold uppercase tracking-wider text-[#444]">Last</span>
-          {historyEntries.map(([setNum, val]) => (
-            <span key={setNum} className="rounded px-1.5 py-0.5 text-[9px] font-bold text-[#888888]" style={{ backgroundColor: "rgba(0,255,255,0.06)" }}>{val}</span>
-          ))}
-        </div>
+      {!ex.isCardio && ex.name && (
+        <PreviousSessionChips
+          exerciseName={ex.name}
+          workoutDate={workoutDate}
+          subjectId={historySubjectId}
+          weightUnit={ex.weightUnit}
+        />
       )}
       <div className={cn("grid gap-2", ex.isCardio ? "grid-cols-2" : "grid-cols-3")}>
         <div>
@@ -259,8 +262,6 @@ export function AssignWorkoutModal({
   const [buildDesc, setBuildDesc] = useState("")
   const [buildExercises, setBuildExercises] = useState<BuilderExercise[]>([])
   const [pickerTargetId, setPickerTargetId] = useState<string | null>(null)
-  // Last session history per exercise id: { [exId]: { [setNum]: "75kg×10" } }
-  const [lastSessionLogs, setLastSessionLogs] = useState<Record<string, Record<number, string>>>({})
 
   // Submit
   const [submitting, setSubmitting] = useState(false)
@@ -349,7 +350,7 @@ export function AssignWorkoutModal({
     setSubmitError(""); setLoadError("")
     setWorkoutSearch(""); setTraineeSearch("")
     setBuildName(""); setBuildDesc(""); setBuildExercises([])
-    setPickerTargetId(null); setLastSessionLogs({})
+    setPickerTargetId(null)
     setOpenProgramId(null); setProgramWorkouts([])
 
     setSelectedTrainee(null)
@@ -445,38 +446,6 @@ export function AssignWorkoutModal({
     setBuildExercises(prev => prev.filter(ex => ex.name.trim()))
     setPickerTargetId(null)
   }
-
-  // ── Last session history ───────────────────────────────────────────────
-  // Fetch when an exercise gets a name assigned; use preselectedTraineeId or selectedTrainee
-  useEffect(() => {
-    const targetId = preselectedTraineeId ?? selectedTrainee?.id
-    if (!targetId) return
-    for (const ex of buildExercises) {
-      if (!ex.name || lastSessionLogs[ex.id] !== undefined) continue
-      apiFetch<{ progression?: { date?: string; completed_at?: string; setNumber?: number; set_number?: number; weight?: number; weight_used?: number; weightUsed?: number; reps?: number; reps_completed?: number; repsCompleted?: number; weightUnit?: string; weight_unit?: string }[] }>(
-        `/workout-plans/users/${targetId}/progression?exercise=${encodeURIComponent(ex.name)}`
-      ).then(d => {
-        const rawLogs = d.progression ?? []
-        if (!rawLogs.length) { setLastSessionLogs(p => ({ ...p, [ex.id]: {} })); return }
-        const byDate: Record<string, typeof rawLogs> = {}
-        for (const l of rawLogs) {
-          const date = (l.date || l.completed_at || "").split("T")[0] || "unknown"
-          ;(byDate[date] ??= []).push(l)
-        }
-        const latest = Object.keys(byDate).sort((a, b) => b.localeCompare(a))[0]
-        if (!latest) { setLastSessionLogs(p => ({ ...p, [ex.id]: {} })); return }
-        const map: Record<number, string> = {}
-        for (const l of byDate[latest]) {
-          const setNum = l.setNumber ?? l.set_number
-          const w = l.weight ?? l.weightUsed ?? l.weight_used
-          const r = l.reps ?? l.repsCompleted ?? l.reps_completed
-          const unit = l.weightUnit ?? l.weight_unit ?? "kg"
-          if (setNum != null && w != null && r != null) map[setNum] = `${formatLoad(w, unit, t.workouts.loadPlates)}×${r}`
-        }
-        setLastSessionLogs(p => ({ ...p, [ex.id]: map }))
-      }).catch(() => {})
-    }
-  }, [buildExercises, preselectedTraineeId, selectedTrainee?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Submit ─────────────────────────────────────────────────────────────
 
@@ -839,7 +808,8 @@ export function AssignWorkoutModal({
                           <BuilderRow ex={ex} index={i}
                             onChange={updateBuilderEx} onEffortChange={updateBuilderEffort} onRemove={removeBuilderEx}
                             onPick={(id) => setPickerTargetId(id)}
-                            lastHistory={lastSessionLogs[ex.id]}
+                            historySubjectId={preselectedTraineeId ?? selectedTrainee?.id}
+                            workoutDate={format(scheduledDate, "yyyy-MM-dd")}
                             dragHandle={<DragHandle index={i} reorder={reorder} />}
                             reorderArrows={<ReorderArrows index={i} total={buildExercises.length} reorder={reorder} />} />
                         </div>
