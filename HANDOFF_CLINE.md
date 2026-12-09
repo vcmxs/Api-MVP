@@ -1661,6 +1661,12 @@ edit mode. Programas → folder → new/edit routine, plan builder, *Personaliza
 rutina → picker → reference dialog (arrow goes back to the picker). Chat de asignación: one close control, in
 the top-left. Check the ≤640px full-screen variant, where the arrow sits where the X used to.
 
+**Rolled out to production 2026-12-09** (`git push origin main`, `b9dd0c2..a3324f1`). Railway answered
+`build: a3324f1…` on `GET /api/v1/version` right after its redeploy, and Vercel reported success for the same
+commit; the `/dashboard` bundle served by `duplagym.vercel.app`
+(`/_next/static/chunks/17vozc3fgg.mz.js`) carries the new size table and `showCloseButton`. No migration
+needed — nothing in the schema, the API surface or the translation keys moved.
+
 
 
 
