@@ -13,6 +13,7 @@ import {
 } from "recharts"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { WheelScrollArea } from "@/components/ui/wheel-scroll-area"
+import { BackButton } from "./back-button"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useLanguage, useT } from "@/lib/i18n"
 import { formatLoad } from "@/lib/format"
@@ -340,11 +341,14 @@ export function ExerciseReferenceDialog({ open, onOpenChange, exerciseName, targ
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] w-[calc(100%-1rem)] max-w-3xl flex-col overflow-hidden border-white/[0.1] bg-[#0a0a0f] p-0 text-white"
+      <DialogContent
+        showCloseButton={false}
+        className="flex max-h-[92vh] w-[calc(100%-1rem)] max-w-3xl flex-col overflow-hidden border-white/[0.1] bg-[#0a0a0f] p-0 text-white"
         // Always above the routine sheets (z-200) and the picker that can open it.
         overlayZIndex={400}>
-        <DialogHeader className="flex-row items-center justify-between border-b border-white/[0.08] px-5 py-4 pr-12">
-          <div className="min-w-0">
+        <DialogHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-5 py-4">
+          <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
+          <div className="min-w-0 flex-1">
             <DialogTitle className="truncate text-lg font-bold">{exerciseName}</DialogTitle>
             {(record?.muscle_category || bodyPart) && (
               <p className="mt-1 text-xs text-[#888]">{record?.muscle_category || bodyPart}</p>

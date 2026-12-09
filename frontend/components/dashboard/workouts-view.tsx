@@ -9,6 +9,7 @@ import {
   LayoutList, ChevronLeft, Zap, User
 } from "lucide-react"
 import { AssignWorkoutModal } from "./assign-workout-modal"
+import { BackButton } from "./back-button"
 import { Calendar as CalendarPicker } from "@/components/ui/calendar"
 import { NumberField } from "@/components/ui/number-field"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -1343,7 +1344,8 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 overflow-hidden border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-md [&>button]:z-40"
+        showCloseButton={false}
+        className="flex w-full flex-col gap-0 overflow-hidden border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-md"
       >
         {/* One scroll container for the whole sheet: the header is sticky inside
             it so its backdrop can fade/blur as content slides underneath, and
@@ -1374,14 +1376,8 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                 WebkitBackdropFilter: "blur(14px)",
               }}
             />
-            <SheetHeader className="relative flex-row items-center gap-3 px-4 py-4 pr-14 sm:px-6">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#00ffff]/10">
-                {showOwnerInHeader ? (
-                  <Users className="h-5 w-5 text-[#00ffff]" />
-                ) : (
-                  <Dumbbell className="h-5 w-5 text-[#00ffff]" />
-                )}
-              </div>
+            <SheetHeader className="relative flex-row items-center gap-3 px-4 py-4 sm:px-6">
+              <BackButton size="lg" onClick={() => onOpenChange(false)} label={t.common.back} />
               <div className="min-w-0">
                 <SheetTitle className="truncate text-lg font-bold text-white">{headerTitle}</SheetTitle>
                 {showOwnerInHeader && (
@@ -1807,17 +1803,14 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
+        showCloseButton={false}
         className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-lg"
         style={{ zIndex: 200 }}
         onInteractOutside={(e) => { if (pickerTargetId) e.preventDefault() }}
       >
-        <SheetHeader className="flex-row items-center justify-between border-b border-white/[0.08] px-6 py-5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#00ffff]/10">
-              <Dumbbell className="h-5 w-5 text-[#00ffff]" />
-            </div>
-            <SheetTitle className="text-lg font-bold text-white">{t.programs.newWorkoutTitle}</SheetTitle>
-          </div>
+        <SheetHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-6 py-5">
+          <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
+          <SheetTitle className="text-lg font-bold text-white">{t.programs.newWorkoutTitle}</SheetTitle>
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">

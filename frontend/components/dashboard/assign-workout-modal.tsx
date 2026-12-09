@@ -17,6 +17,7 @@ import { useT } from "@/lib/i18n"
 import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { isPaymentInactive } from "@/lib/trainee-payment"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
+import { BackButton } from "./back-button"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { PreviousSessionChips } from "./previous-session-chips"
@@ -615,16 +616,9 @@ export function AssignWorkoutModal({
           onInteractOutside={(e) => { if (pickerTargetId) e.preventDefault() }}
         >
           {/* Header */}
-          <DialogHeader className="flex-row items-center justify-between border-b border-white/[0.08] px-6 py-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#00ffff]/10">
-                <Dumbbell className="h-5 w-5 text-[#00ffff]" />
-              </div>
-              <DialogTitle className="text-lg font-bold text-white">{step === "build" && isEditing ? t.workouts.editWorkoutTitle : stepLabel[step]}</DialogTitle>
-            </div>
-            <button onClick={() => onOpenChange(false)} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#888888] hover:bg-white/[0.05] hover:text-white">
-              <X className="h-4 w-4" />
-            </button>
+          <DialogHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-6 py-4">
+            <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
+            <DialogTitle className="min-w-0 flex-1 truncate text-lg font-bold text-white">{step === "build" && isEditing ? t.workouts.editWorkoutTitle : stepLabel[step]}</DialogTitle>
           </DialogHeader>
 
           {loadError && (

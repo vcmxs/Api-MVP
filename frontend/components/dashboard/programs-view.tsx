@@ -5,10 +5,11 @@ import { createPortal } from "react-dom"
 import {
   Plus, ClipboardList, Dumbbell, X,
   FolderOpen, Folder, Trash2, Pencil,
-  ArrowLeft, Search, ChevronRight, Loader2, AlertCircle, Check,
+  Search, ChevronRight, Loader2, AlertCircle, Check,
   CalendarDays, Users, LayoutList, GripVertical, StickyNote,
 } from "lucide-react"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { BackButton } from "./back-button"
 import { NumberField } from "@/components/ui/number-field"
 import { cn, getLocalISOString } from "@/lib/utils"
 import { formatLoad, normalizeLoadUnit, toFiniteNumber, type LoadUnit } from "@/lib/format"
@@ -445,11 +446,9 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
         {/* ── List mode ── */}
         {mode === "list" && (
           <>
-            <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/[0.08] px-4">
-              <span className="text-sm font-bold text-white">{t.programs.selectWorkout.replace('…', '')}</span>
-              <button onClick={onClose} className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] text-[#888888] hover:text-white">
-                <X className="h-3.5 w-3.5" />
-              </button>
+            <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.08] px-4">
+              <BackButton size="sm" onClick={onClose} label={t.common.back} />
+              <span className="truncate text-sm font-bold text-white">{t.programs.selectWorkout.replace('…', '')}</span>
             </div>
 
             {/* Create new card */}
@@ -498,10 +497,7 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
         {mode === "create" && (
           <>
             <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.08] px-4">
-              <button onClick={() => setMode("list")}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] text-[#888888] hover:text-white">
-                <ArrowLeft className="h-3.5 w-3.5" />
-              </button>
+              <BackButton size="sm" onClick={() => setMode("list")} label={t.common.back} />
               <span className="text-sm font-bold text-white">{t.programs.createWorkout}</span>
             </div>
 
@@ -874,16 +870,11 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="right" className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-lg"
+        <SheetContent side="right" showCloseButton={false} className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-lg"
           style={{ zIndex: 200 }} onInteractOutside={e => { if (pickerTargetId) e.preventDefault() }}>
-          <SheetHeader className="flex-row items-center justify-between border-b border-white/[0.08] px-6 py-5">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl" style={{ backgroundColor: `${programColor}18` }}>
-                <ClipboardList className="h-5 w-5" style={{ color: programColor }} />
-              </div>
-              <SheetTitle className="text-lg font-bold text-white">{editWorkoutId ? t.programs.editWorkoutTitle : t.programs.newWorkoutTitle}</SheetTitle>
-            </div>
-            {/* Sheet renders its own close button */}
+          <SheetHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-6 py-5">
+            <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
+            <SheetTitle className="text-lg font-bold text-white">{editWorkoutId ? t.programs.editWorkoutTitle : t.programs.newWorkoutTitle}</SheetTitle>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
             {saveError && <div className="flex items-center gap-2 rounded-xl border border-[#ff4444]/20 bg-[#ff4444]/10 px-4 py-3 text-sm text-[#ff4444]"><AlertCircle className="h-4 w-4 shrink-0" />{saveError}</div>}
@@ -1116,16 +1107,12 @@ function PlanBuilderSheet({ open, onOpenChange, programFolderId, editPlan, onSav
   return (
     <>
     <Sheet open={open} onOpenChange={onOpenChange} modal={false}>
-      <SheetContent side="right" className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-lg"
+      <SheetContent side="right" showCloseButton={false} className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-lg"
         style={{ zIndex: 200 }}
         onInteractOutside={e => e.preventDefault()}>
-        <SheetHeader className="flex-row items-center justify-between border-b border-white/[0.08] px-6 py-5">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#a78bfa]/10">
-              <CalendarDays className="h-5 w-5 text-[#a78bfa]" />
-            </div>
-            <SheetTitle className="text-lg font-bold text-white">{editPlan ? t.programs.editPlanTitle : t.programs.newPlanTitle}</SheetTitle>
-          </div>
+        <SheetHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-6 py-5">
+          <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
+          <SheetTitle className="text-lg font-bold text-white">{editPlan ? t.programs.editPlanTitle : t.programs.newPlanTitle}</SheetTitle>
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
@@ -1437,16 +1424,14 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
 
   return (
     <Sheet open={open} onOpenChange={next => { if (!next) onClose() }}>
-      <SheetContent side="right" className="flex w-full flex-col border-l border-white/[0.08] bg-[#161b22] p-0 sm:max-w-md" style={{ zIndex: 210 }}
+      <SheetContent side="right" showCloseButton={false} className="flex w-full flex-col border-l border-white/[0.08] bg-[#161b22] p-0 sm:max-w-md" style={{ zIndex: 210 }}
         onInteractOutside={e => e.preventDefault()}>
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4 bg-[#0a0a0f]">
-          <div>
-            <h3 className="text-base font-bold text-white">{t.programs.customize}: {title}</h3>
+        <div className="flex items-center gap-3 border-b border-white/[0.08] px-6 py-4 bg-[#0a0a0f]">
+          <BackButton onClick={onClose} label={t.common.back} />
+          <div className="min-w-0">
+            <h3 className="truncate text-base font-bold text-white">{t.programs.customize}: {title}</h3>
             <p className="text-xs text-[#a78bfa]">{t.programs.customizeHint}</p>
           </div>
-          <button onClick={onClose} className="flex h-8 w-8 items-center justify-center rounded-lg text-[#888888] hover:bg-white/[0.05] hover:text-white">
-            <X className="h-4 w-4" />
-          </button>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
           {exercises.length === 0 && (
@@ -1872,17 +1857,13 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="right" className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-5xl"
+        <SheetContent side="right" showCloseButton={false} className="flex w-full flex-col border-l border-white/[0.08] bg-[#0a0a0f] p-0 sm:max-w-5xl"
           style={{ zIndex: 200 }} onInteractOutside={e => e.preventDefault()}>
-          <SheetHeader className="flex-row items-center justify-between border-b border-white/[0.08] px-6 py-5">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#a78bfa]/10">
-                <CalendarDays className="h-5 w-5 text-[#a78bfa]" />
-              </div>
-              <div>
-                <SheetTitle className="text-lg font-bold text-white">{t.programs.assignAndCustomize}</SheetTitle>
-                <p className="text-xs text-[#555555]">{t.programs.assignSubtitle}</p>
-              </div>
+          <SheetHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-6 py-5">
+            <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
+            <div className="min-w-0">
+              <SheetTitle className="text-lg font-bold text-white">{t.programs.assignAndCustomize}</SheetTitle>
+              <p className="text-xs text-[#555555]">{t.programs.assignSubtitle}</p>
             </div>
           </SheetHeader>
 
@@ -2258,9 +2239,7 @@ function FolderDetailView({ program, onBack, onWorkoutCountChange, onRenameFolde
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <button onClick={onBack} className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.08] bg-[#161b22] text-[#888888] transition-colors hover:text-white">
-          <ArrowLeft className="h-5 w-5" />
-        </button>
+        <BackButton size="lg" onClick={onBack} label={t.common.back} />
         <div className="flex h-10 w-10 items-center justify-center rounded-xl" style={{ backgroundColor: `${color}18` }}>
           <FolderOpen className="h-5 w-5" style={{ color }} />
         </div>

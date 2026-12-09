@@ -1613,6 +1613,54 @@ translation keys moved. Verified live right after the deploy: `GET /api/v1/versi
 `api-mvp-production.up.railway.app` answers `build: 25d0a9f…`, and the `/dashboard` chunk served by
 `duplagym.vercel.app` contains `"Clientes"` four times and `"Alumnos"` / `"Trainees"` zero times.
 
+## 2026-12-09 — The routine panels close with the back arrow, not an "X"
+
+**Why.** Every sheet in the workout flow closed with an X in the top-right, and several of them rendered two
+of them (`PlanDayEditorSheet` had the Sheet's built-in close plus a hand-rolled one; `AssignWorkoutModal` and
+`ExercisePickerSheet` had a bespoke X next to a coloured icon badge). The workout flow already navigated with
+an `ArrowLeft` — Programs' create mode and the folder view — so the panels now use that same arrow, top-left,
+where the dumbbell/clipboard/calendar icon used to sit. The arrow carries no name of its own: it is the same
+control everywhere and does not try to signal who the routine belongs to.
+
+**`frontend/components/dashboard/back-button.tsx` (new).** The Programs arrow lifted into a component, so
+there is exactly one definition instead of three copies:
+
+- `sm` `h-7 w-7 rounded-lg` / `ArrowLeft h-3.5 w-3.5` — the 18rem `WorkoutPickerPanel` (list and create mode).
+- `md` `h-9 w-9 rounded-xl` — the header icon slot of the builders (default).
+- `lg` `h-10 w-10 rounded-xl` — the session sheet and the program folder header.
+- Icon-only: `label` is passed straight to `aria-label` for screen readers; no `title`, no visible text.
+  Styling is the Programs recipe (`border-white/[0.08] bg-[#161b22] text-[#888888] hover:text-white`).
+
+**`frontend/components/ui/sheet.tsx`.** `SheetContent` takes `showCloseButton = true`, mirroring
+`DialogContent`. Default stays `true`, so every sheet outside this flow is untouched; the seven that render
+their own arrow pass `false` and no longer show the top-right X.
+
+**Sheets switched over.** `WorkoutDetailSheet` (`workouts-view.tsx`), `WorkoutBuilderSheet` in both
+`workouts-view.tsx` and `programs-view.tsx`, `PlanBuilderSheet`, `PlanDayEditorSheet`, `AssignPlanModal`,
+`WorkoutPickerPanel` (list mode X → arrow, matching its create mode), `AssignWorkoutModal` (X removed from the
+right; the arrow closes, it does not walk the stepper back — the footer already has *Back*),
+`ExercisePickerSheet` and `ExerciseReferenceDialog` (built-in X off, arrow left of the title; the header lost
+its `pr-12`/`pr-14` reserve). `FolderDetailView`'s arrow now uses `BackButton` too.
+
+**Deliberately kept as X** (they are not "close the panel"): clear the search box (`exercise-picker-sheet.tsx`),
+remove an exercise row (`assign-workout-modal.tsx`, `workouts-view.tsx`, `programs-view.tsx`), cancel an inline
+set edit (`workouts-view.tsx`), back out of the folder browser inside `AssignWorkoutModal`, and every panel
+outside the workout flow (nutrition, revenue, progression, admin, landing, `ProgramFolderDialog`).
+
+**`WorkoutDetailSheet` header.** The `Users`/`Dumbbell` box is gone, so `showOwnerInHeader` now only decides
+whether the owner name is printed under the title; the client name, date and the `Tu rutina` chip are
+unchanged. The `[&>button]:z-40` class went with the built-in X it was lifting.
+
+**Validation.** `cd frontend && npx tsc --noEmit` clean, and `npm run build` finishes: compiled in 11.3s,
+TypeScript in 19.7s, 16 static pages generated. No API, schema or locale change — `t.common.back` already
+existed in both files.
+
+**Pending browser QA.** Inicio / Mis Rutinas / Clientes / a notification → open a routine → the arrow closes
+it; *Registrar series* → *Editar rutina* → the arrow closes the sheet while the editor's *Cancelar* only leaves
+edit mode. Programas → folder → new/edit routine, plan builder, *Personalizar* día, *Asignar plan*; Nueva
+rutina → picker → reference dialog (arrow goes back to the picker). Chat de asignación: one close control, in
+the top-left. Check the ≤640px full-screen variant, where the arrow sits where the X used to.
+
 
 
 

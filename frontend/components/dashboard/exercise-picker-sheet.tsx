@@ -10,6 +10,7 @@ import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { categoryLabel, exerciseCardSubtitle } from "@/lib/exercise-labels"
 import { ExerciseReferenceDialog } from "./exercise-reference-dialog"
+import { BackButton } from "./back-button"
 
 /** What an exercise pick hands back to the routine being built. */
 export interface PickedExercise {
@@ -358,24 +359,12 @@ export function ExercisePickerSheet({
           }}
           className="top-0 left-0 flex h-[100dvh] max-h-[100dvh] w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-[#0a0a0f] p-0 text-white sm:top-[50%] sm:left-[50%] sm:h-auto sm:max-h-[92vh] sm:w-[calc(100%-2rem)] sm:max-w-4xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:border sm:border-white/[0.1]"
         >
-          <DialogHeader className="flex shrink-0 flex-row items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", tint.badge)}>
-                <Dumbbell className="h-4 w-4" />
-              </span>
-              <div className="min-w-0">
-                <DialogTitle className="truncate text-base font-bold">{title ?? t.exercisePicker.title}</DialogTitle>
-                <p className="hidden truncate text-[11px] text-[#888] sm:block">{t.exercisePicker.subtitle}</p>
-              </div>
+          <DialogHeader className="flex shrink-0 flex-row items-center gap-3 border-b border-white/[0.08] px-4 py-3 sm:px-5">
+            <BackButton onClick={() => handleOpenChange(false)} label={t.common.back} />
+            <div className="min-w-0 flex-1">
+              <DialogTitle className="truncate text-base font-bold">{title ?? t.exercisePicker.title}</DialogTitle>
+              <p className="hidden truncate text-[11px] text-[#888] sm:block">{t.exercisePicker.subtitle}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => handleOpenChange(false)}
-              aria-label={t.common.close}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.1] text-[#888] transition hover:border-white/[0.2] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/[0.3]"
-            >
-              <X className="h-4 w-4" />
-            </button>
           </DialogHeader>
 
           <div className="shrink-0 space-y-2 border-b border-white/[0.08] px-3 pb-2.5 pt-3 sm:px-5">
