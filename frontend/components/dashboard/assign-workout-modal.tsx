@@ -16,11 +16,13 @@ import { getCoachNoteDraft } from "@/lib/exercise-notes"
 import { useT } from "@/lib/i18n"
 import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { isPaymentInactive } from "@/lib/trainee-payment"
+import { suggestsUnilateral } from "@/lib/unilateral"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { BackButton } from "./back-button"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { PreviousSessionChips } from "./previous-session-chips"
+import { RepsPairField, UnilateralToggle } from "./reps-pair-field"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -50,7 +52,7 @@ interface ExistingWorkout {
   traineeId?: number
   traineeName?: string
   status?: string
-  exercises?: { id: number; name: string; nameCanonical?: string; exerciseLibraryId?: number | null; exercise_library_id?: number | null; sets: number; reps: number; targetWeight?: number; target_weight?: number; weightUnit?: string; weight_unit?: string; notes?: string; is_cardio?: boolean | number; track_rpe?: boolean | number; track_rir?: boolean | number; restTime?: number; rest_time?: number; rpe?: number | null; rir?: number | null; trackRpe?: boolean | number; trackRir?: boolean | number; targetDistance?: number; targetDuration?: number; target_distance?: number; target_duration?: number; logs?: ExistingSetLog[] }[]
+  exercises?: { id: number; name: string; nameCanonical?: string; exerciseLibraryId?: number | null; exercise_library_id?: number | null; sets: number; reps: number; targetWeight?: number; target_weight?: number; weightUnit?: string; weight_unit?: string; notes?: string; is_cardio?: boolean | number; isUnilateral?: boolean | number; is_unilateral?: boolean | number; repsLeft?: number | null; repsRight?: number | null; reps_left?: number | null; reps_right?: number | null; track_rpe?: boolean | number; track_rir?: boolean | number; restTime?: number; rest_time?: number; rpe?: number | null; rir?: number | null; trackRpe?: boolean | number; trackRir?: boolean | number; targetDistance?: number; targetDuration?: number; target_distance?: number; target_duration?: number; logs?: ExistingSetLog[] }[]
 }
 
 interface ApiProgram {
@@ -64,7 +66,7 @@ interface ApiProgramWorkout {
   id: number
   name: string
   description?: string
-  exercises?: { id: number; name: string; nameCanonical?: string; exerciseLibraryId?: number | null; exercise_library_id?: number | null; sets: number; reps: number; targetWeight?: number; target_weight?: number; weightUnit?: string; weight_unit?: string; notes?: string; is_cardio?: boolean | number; track_rpe?: boolean | number; track_rir?: boolean | number; trackRpe?: boolean | number; trackRir?: boolean | number; rpe?: number | null; rir?: number | null; restTime?: number; rest_time?: number }[]
+  exercises?: { id: number; name: string; nameCanonical?: string; exerciseLibraryId?: number | null; exercise_library_id?: number | null; sets: number; reps: number; targetWeight?: number; target_weight?: number; weightUnit?: string; weight_unit?: string; notes?: string; is_cardio?: boolean | number; isUnilateral?: boolean | number; is_unilateral?: boolean | number; repsLeft?: number | null; repsRight?: number | null; reps_left?: number | null; reps_right?: number | null; track_rpe?: boolean | number; track_rir?: boolean | number; trackRpe?: boolean | number; trackRir?: boolean | number; rpe?: number | null; rir?: number | null; restTime?: number; rest_time?: number }[]
 }
 
 interface Trainee {
@@ -110,6 +112,10 @@ interface BuilderExercise {
   notes: string
   isCardio: boolean
   isSuperset?: boolean
+  /** Trained one side at a time, with an independent target per side. */
+  isUnilateral?: boolean
+  repsLeft?: number
+  repsRight?: number
   /** Target effort of the exercise and whether the trainee must report it. */
   rpe?: number | null
   rir?: number | null
@@ -122,7 +128,7 @@ interface BuilderExercise {
 function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, historySubjectId, workoutDate, dragHandle, reorderArrows }: {
   ex: BuilderExercise
   index: number
-  onChange: (id: string, field: keyof BuilderExercise, value: string | number) => void
+  onChange: (id: string, field: keyof BuilderExercise, value: string | number | boolean) => void
   onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void
   onPick: (id: string) => void
@@ -146,6 +152,12 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, his
           <Dumbbell className="h-3 w-3 shrink-0 text-[#555555]" />
           <span className="flex-1 truncate">{ex.name || "Select exercise…"}</span>
           {ex.isCardio && <span className="shrink-0 rounded px-1 text-[9px] font-bold uppercase" style={{ backgroundColor: "rgba(0,255,255,0.12)", color: "#00ffff" }}>Cardio</span>}
+          {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
+            <UnilateralToggle
+              active={!!ex.isUnilateral}
+              onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
+            />
+          )}
         </button>
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-3.5 w-3.5" /></button>
@@ -172,11 +184,26 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, his
           </div>
         ) : (
           <>
-            <div>
-              <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">Reps</label>
-              <NumberField value={ex.reps} decimal={false} min={0} max={999}
-                onChange={(v) => onChange(ex.id, "reps", v)} className="bg-[#161b22]" />
-            </div>
+            {ex.isUnilateral ? (
+              <div className="min-w-0">
+                <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">Reps</label>
+                <RepsPairField
+                  left={ex.repsLeft ?? ex.reps}
+                  right={ex.repsRight ?? ex.reps}
+                  onChange={(side, value) => onChange(ex.id, side === "left" ? "repsLeft" : "repsRight", value)}
+                  inputClassName="bg-[#161b22]"
+                  // Marker inside the field: the row must keep the height it has
+                  // when the exercise is bilateral.
+                  labelPlacement="inside"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">Reps</label>
+                <NumberField value={ex.reps} decimal={false} min={0} max={999}
+                  onChange={(v) => onChange(ex.id, "reps", v)} className="bg-[#161b22]" />
+              </div>
+            )}
             <div>
               <div className="mb-0.5 flex h-5 items-center">
                 <LoadUnitToggle value={ex.weightUnit} onChange={(unit) => onChange(ex.id, "weightUnit", unit)} />
@@ -324,25 +351,34 @@ export function AssignWorkoutModal({
     const keepIds = opts?.keepExerciseIds === true
     setBuildName(workout.name)
     setBuildDesc(workout.description || "")
-    setBuildExercises((workout.exercises ?? []).map((ex, i) => ({
-      id: `ex-${ex.id}-${Date.now()}-${i}`,
-      exerciseId: keepIds ? asRowId(ex.id) : undefined,
-      exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? undefined,
-      name: ex.name,
-      sets: ex.sets,
-      reps: ex.reps,
-      weight: ex.targetWeight ?? (ex as any).target_weight ?? 0,
-      weightUnit: normalizeLoadUnit(ex.weightUnit ?? ex.weight_unit),
-      notes: getCoachNoteDraft(ex.notes, user?.id),
-      isCardio: !!ex.is_cardio,
-      isSuperset: ex.restTime === -1 || (ex as any).rest_time === -1,
-      // The effort target and its two flags travel with the row: dropping them
-      // here is what used to turn RPE/RIR off on every assignment.
-      rpe: ex.rpe ?? null,
-      rir: ex.rir ?? null,
-      trackRpe: !!(ex.trackRpe ?? ex.track_rpe ?? 0),
-      trackRir: !!(ex.trackRir ?? ex.track_rir ?? 0),
-    })))
+    setBuildExercises((workout.exercises ?? []).map((ex, i) => {
+      const isCardio = !!ex.is_cardio
+      const isUnilateral = !isCardio && !!(ex.isUnilateral ?? ex.is_unilateral)
+      return {
+        id: `ex-${ex.id}-${Date.now()}-${i}`,
+        exerciseId: keepIds ? asRowId(ex.id) : undefined,
+        exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? undefined,
+        name: ex.name,
+        sets: ex.sets,
+        reps: ex.reps,
+        weight: ex.targetWeight ?? (ex as any).target_weight ?? 0,
+        weightUnit: normalizeLoadUnit(ex.weightUnit ?? ex.weight_unit),
+        notes: getCoachNoteDraft(ex.notes, user?.id),
+        isCardio,
+        isSuperset: ex.restTime === -1 || (ex as any).rest_time === -1,
+        // Per-side target: both sides fall back to the shared reps so a plan
+        // saved before 019 still opens with a usable pair.
+        isUnilateral,
+        repsLeft: Number(ex.reps_left ?? ex.repsLeft ?? ex.reps ?? 0) || 0,
+        repsRight: Number(ex.reps_right ?? ex.repsRight ?? ex.reps ?? 0) || 0,
+        // The effort target and its two flags travel with the row: dropping them
+        // here is what used to turn RPE/RIR off on every assignment.
+        rpe: ex.rpe ?? null,
+        rir: ex.rir ?? null,
+        trackRpe: !!(ex.trackRpe ?? ex.track_rpe ?? 0),
+        trackRir: !!(ex.trackRir ?? ex.track_rir ?? 0),
+      }
+    }))
   }
 
   useEffect(() => {
@@ -404,14 +440,25 @@ export function AssignWorkoutModal({
     setBuildExercises(prev => [...prev, {
       id: newId, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "",
       isCardio: false, isSuperset: false, trackRpe: false, trackRir: false, rpe: null, rir: null,
+      isUnilateral: false, repsLeft: 10, repsRight: 10,
     }])
     setPickerTargetId(newId)
   }
 
   const updateBuilderEx = (id: string, field: keyof BuilderExercise, value: string | number | boolean) =>
-    setBuildExercises(prev => prev.map(ex => ex.id === id
-      ? { ...ex, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
-      : ex))
+    setBuildExercises(prev => prev.map(ex => {
+      if (ex.id !== id) return ex
+      // Turning per-side on seeds both sides with the reps the row already had.
+      const seeded = field === "isUnilateral" && value
+        ? { repsLeft: ex.repsLeft || ex.reps, repsRight: ex.repsRight || ex.reps }
+        : {}
+      return {
+        ...ex,
+        [field]: value,
+        ...seeded,
+        ...(field === "name" ? { exerciseLibraryId: undefined } : {}),
+      }
+    }))
 
   const updateBuilderEffort = (id: string, patch: EffortPatch) =>
     setBuildExercises(prev => prev.map(ex => ex.id === id ? { ...ex, ...patch } : ex))
@@ -423,7 +470,7 @@ export function AssignWorkoutModal({
     setBuildExercises(prev => moveItem(prev, from, to)))
 
 
-  const handlePickEx = ({ name: exName, isCardio, exerciseLibraryId }: { name: string; isCardio: boolean; exerciseLibraryId?: number | null }) => {
+  const handlePickEx = ({ name: exName, isCardio, isUnilateral, exerciseLibraryId }: { name: string; isCardio: boolean; isUnilateral?: boolean; exerciseLibraryId?: number | null }) => {
     if (!pickerTargetId) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     // Picking a *different* exercise turns the row into a replacement, not a
@@ -435,6 +482,10 @@ export function AssignWorkoutModal({
           ...ex,
           name: exName,
           isCardio,
+          // Cardio never prescribes reps per side; a unilateral movement starts
+          // both sides at the reps the row already carries.
+          isUnilateral: isCardio ? false : (isUnilateral ?? false),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: ex.repsLeft || ex.reps, repsRight: ex.repsRight || ex.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           exerciseId: ex.name === exName ? ex.exerciseId : undefined,
           // A different movement means a different effort target.
@@ -487,6 +538,11 @@ export function AssignWorkoutModal({
         notes: ex.notes,
         notesTouched: false,
         isCardio: ex.isCardio,
+        // Per-side prescription: without these three fields the payload builder
+        // would save the row as bilateral and drop the pair.
+        isUnilateral: !!ex.isUnilateral && !ex.isCardio,
+        repsLeft: ex.repsLeft ?? ex.reps,
+        repsRight: ex.repsRight ?? ex.reps,
         isSuperset: Boolean(ex.isSuperset),
         // Without these the payload builder has nothing to send for a new
         // assignment and the template's RPE/RIR would be dropped.
@@ -695,6 +751,11 @@ export function AssignWorkoutModal({
                               trackRpe: ex.trackRpe ?? ex.track_rpe,
                               trackRir: ex.trackRir ?? ex.track_rir,
                               rpe: ex.rpe, rir: ex.rir,
+                              // Per-side target of a unilateral template row.
+                              is_unilateral: (ex.is_unilateral ?? ex.isUnilateral) ? 1 : 0,
+                              isUnilateral: !!(ex.is_unilateral ?? ex.isUnilateral),
+                              reps_left: ex.reps_left ?? ex.repsLeft ?? null,
+                              reps_right: ex.reps_right ?? ex.repsRight ?? null,
                               // `restTime: -1` marks a bi-serie row; losing it here
                               // would drop the pairing when the workout is loaded.
                               restTime: ex.restTime ?? ex.rest_time,

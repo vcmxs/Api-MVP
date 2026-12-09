@@ -37,6 +37,8 @@ import { getNotificationTarget } from "@/lib/notification-target"
 import { usePreviousSessionLogs, type PreviousSession } from "@/lib/use-last-session-history"
 import { PreviousSessionChips, PreviousSessionDetail } from "./previous-session-chips"
 import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
+import { formatSetReps, isUnilateralExercise, repsPair, suggestsUnilateral } from "@/lib/unilateral"
+import { RepsPairField, UnilateralToggle } from "./reps-pair-field"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -87,6 +89,34 @@ function weightColumnLabel(exercise: Pick<ApiExercise, "weight_unit" | "weightUn
   return t.workouts.weightColumnKg
 }
 
+/**
+ * Header of the reps column.
+ *
+ * A unilateral exercise gets two inputs per set (`RepsPairField`), and the
+ * `Izq` / `Der` markers used to ride inside every row's cell — an 8px label
+ * plus the field, which made each unilateral row taller than a bilateral one
+ * and squeezed the ✓ button. They are painted here instead, once per table,
+ * under the "Reps" title: the inner `grid-cols-2 gap-1` mirrors the pair's own
+ * template, so each letter sits over the box it names.
+ */
+function RepsColumnHeader({ unilateral }: { unilateral: boolean }) {
+  const { t } = useT()
+
+  if (!unilateral) {
+    return <span className="truncate text-center">{t.workouts?.repsColumn || "Reps"}</span>
+  }
+
+  return (
+    <span className="flex min-w-0 flex-col items-center leading-none">
+      <span className="max-w-full truncate">{t.workouts?.repsColumn || "Reps"}</span>
+      <span aria-hidden className="mt-0.5 grid w-full min-w-0 grid-cols-2 gap-1 text-[8px] text-[#666666]">
+        <span className="truncate text-center">{t.workouts.repsLeft}</span>
+        <span className="truncate text-center">{t.workouts.repsRight}</span>
+      </span>
+    </span>
+  )
+}
+
 interface ApiSetLog {
   id: number
   set_number?: number
@@ -95,6 +125,11 @@ interface ApiSetLog {
   weightUsed?: number
   reps_completed?: number
   repsCompleted?: number
+  /** Per-side result of a unilateral set; `null` on a bilateral one. */
+  reps_left?: number | null
+  reps_right?: number | null
+  repsLeft?: number | null
+  repsRight?: number | null
   completed?: boolean
   is_completed?: boolean
   rpe?: number | null
@@ -125,6 +160,13 @@ interface ApiExercise {
   trackRir?: boolean | number
   is_cardio?: boolean | number
   isCardio?: boolean | number
+  /** Trained one side at a time; the target pair lives in `reps_left/right`. */
+  is_unilateral?: boolean | number
+  isUnilateral?: boolean | number
+  reps_left?: number | null
+  reps_right?: number | null
+  repsLeft?: number | null
+  repsRight?: number | null
   rpe?: number | null
   rir?: number | null
   targetDistance?: number
@@ -462,11 +504,21 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
 }) {
   const isDone = !!(log?.completed || log?.is_completed)
   const { t } = useT()
+  // One side at a time: this row logs and displays a pair instead of one count.
+  const unilateral = isUnilateralExercise(exercise)
+  // Target of each side, falling back to `reps` for a plan saved before 019.
+  const targetPair = repsPair({
+    reps: exercise.reps,
+    reps_left: exercise.reps_left ?? exercise.repsLeft,
+    reps_right: exercise.reps_right ?? exercise.repsRight,
+  })
   // The same set, last session: its load (the "Anterior" value) and the effort it
   // was reported with, both out of the session the caller already fetched — no
   // second request and no second grouping rule.
   const prevSet = previous?.sets.find(set => set.setNumber === setNumber)
-  const lastHistory = prevSet ? `${formatDecimal(prevSet.weight)}×${prevSet.reps}` : undefined
+  const lastHistory = prevSet
+    ? `${formatDecimal(prevSet.weight)}×${formatSetReps(prevSet)}`
+    : undefined
   // All three variants of this row paint the same cell, so it is built once: the
   // load on top, the previous effort under it, and the whole popup — tapping any
   // "Anterior" cell opens the session that value came from.
@@ -494,6 +546,9 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
   // can no longer silently turn a decimal attempt into 0.
   const [weight, setWeight] = useState(0)
   const [reps, setReps] = useState(0)
+  // Per-side counts of a unilateral set, mirroring `reps`.
+  const [repsLeft, setRepsLeft] = useState(0)
+  const [repsRight, setRepsRight] = useState(0)
   // Actual effort of this set, seeded from the log and falling back to the
   // exercise's target so the trainee only has to nudge a number that is already
   // in the right ballpark.
@@ -515,8 +570,11 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
   useEffect(() => {
     const logWeight = log?.weight_used ?? log?.weightUsed
     const logReps   = log?.reps_completed ?? log?.repsCompleted
+    const loggedPair = log ? repsPair(log) : null
     setWeight(logWeight != null ? toFiniteNumber(logWeight) : toFiniteNumber(exercise.target_weight ?? exercise.targetWeight))
     setReps(logReps != null ? toFiniteNumber(logReps) : toFiniteNumber(exercise.reps))
+    setRepsLeft(loggedPair?.left ?? targetPair.left ?? 0)
+    setRepsRight(loggedPair?.right ?? targetPair.right ?? 0)
     setRpe(log?.rpe != null ? toFiniteNumber(log.rpe) : toFiniteNumber(exercise.rpe ?? DEFAULT_RPE))
     setRir(log?.rir != null ? toFiniteNumber(log.rir) : toFiniteNumber(exercise.rir ?? DEFAULT_RIR))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -533,8 +591,11 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
     if (!userEdited.current || justCompleted) {
       const logWeight = log?.weight_used ?? log?.weightUsed
       const logReps   = log?.reps_completed ?? log?.repsCompleted
+      const loggedPair = log ? repsPair(log) : null
       setWeight(logWeight != null ? toFiniteNumber(logWeight) : toFiniteNumber(exercise.target_weight ?? exercise.targetWeight))
       setReps(logReps != null ? toFiniteNumber(logReps) : toFiniteNumber(exercise.reps))
+      setRepsLeft(loggedPair?.left ?? targetPair.left ?? 0)
+      setRepsRight(loggedPair?.right ?? targetPair.right ?? 0)
       setRpe(log?.rpe != null ? toFiniteNumber(log.rpe) : toFiniteNumber(exercise.rpe ?? DEFAULT_RPE))
       setRir(log?.rir != null ? toFiniteNumber(log.rir) : toFiniteNumber(exercise.rir ?? DEFAULT_RIR))
       if (justCompleted) userEdited.current = false // reset dirty flag after confirmed save
@@ -549,7 +610,16 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
         // Exactly what the field shows: 62.5 stays 62.5 all the way to
         // DECIMAL(10, 2). Reps are a count, so they get truncated.
         weightUsed: weight,
-        repsCompleted: Math.round(reps),
+        // A unilateral set sends both sides; `repsCompleted` is the lower one
+        // (the API derives it the same way) so a legacy reader never overstates
+        // the weak side.
+        ...(unilateral
+          ? {
+              repsLeft: Math.round(repsLeft),
+              repsRight: Math.round(repsRight),
+              repsCompleted: Math.min(Math.round(repsLeft), Math.round(repsRight)),
+            }
+          : { repsCompleted: Math.round(reps) }),
         weightUnit: exercise.weightUnit ?? exercise.weight_unit ?? "kg",
         // Actual effort of the set. Only sent for the columns the plan tracks,
         // so turning RPE off in the prescription clears it on the next save.
@@ -596,7 +666,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
   // only keeps the UI from offering them.
   if (readOnly) {
     const roWeight = log?.weight_used ?? log?.weightUsed
-    const roReps = log?.reps_completed ?? log?.repsCompleted
+    const roReps = formatSetReps(log)
     const roWeightCell = roWeight == null
       ? "—"
       : isPlatesUnit(weightUnit) ? formatDecimal(roWeight) : formatLoad(roWeight, weightUnit, t.workouts.loadPlates)
@@ -605,7 +675,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
         <span className="truncate text-sm font-bold" style={{ color: isDone ? "#00ff88" : "#888888" }}>{setNumber}</span>
         {anteriorCell()}
         <span className="truncate text-center text-sm font-medium text-white" title={roWeight != null ? formatLoad(roWeight, weightUnit, t.workouts.loadPlates) : undefined}>{roWeightCell}</span>
-        <span className="truncate text-center text-sm font-medium text-white">{roReps ?? "—"}</span>
+        <span className="truncate text-center text-sm font-medium text-white">{roReps}</span>
         {showRpe && (
           <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
             {formatEffort("rpe", log?.rpe)}
@@ -624,7 +694,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
   // Completed, read-only row
   if (isDone && !editing) {
     const w = log?.weight_used ?? log?.weightUsed
-    const r = log?.reps_completed ?? log?.repsCompleted
+    const r = formatSetReps(log)
     // Plates are already announced by the column header ("Placas"), so the
     // cell keeps just the count and never truncates inside its narrow track.
     const weightCell = w == null
@@ -635,7 +705,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
         <span className="truncate text-sm font-bold text-[#00ff88]">{setNumber}</span>
         {anteriorCell()}
         <span className="truncate text-center text-sm font-medium text-white" title={w != null ? formatLoad(w, weightUnit, t.workouts.loadPlates) : undefined}>{weightCell}</span>
-        <span className="truncate text-center text-sm font-medium text-white">{r ?? "—"}</span>
+        <span className="truncate text-center text-sm font-medium text-white">{r}</span>
         {showRpe && (
           <span className="truncate text-center text-sm font-bold tabular-nums" style={{ color: rpeColor(log?.rpe) ?? "#555555" }}>
             {formatEffort("rpe", log?.rpe)}
@@ -673,15 +743,35 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
         aria-label={`${t.workouts.weightColumn}: ${weightLabel}`}
         className="min-w-0 px-1.5 py-1.5 text-center text-sm"
       />
-      <NumberField
-        value={reps}
-        onChange={(next) => { userEdited.current = true; setReps(next) }}
-        decimal={false}
-        min={0}
-        placeholder={exercise.reps != null ? String(exercise.reps) : ""}
-        aria-label={t.workouts.repsColumn}
-        className="min-w-0 px-1.5 py-1.5 text-center text-sm"
-      />
+      {unilateral ? (
+        <RepsPairField
+          compact
+          left={repsLeft}
+          right={repsRight}
+          onChange={(side, next) => {
+            userEdited.current = true
+            if (side === "left") setRepsLeft(next)
+            else setRepsRight(next)
+          }}
+          // Same vertical padding as the weight field, so the row keeps one
+          // height whatever the mode; only the font shrinks to fit 3 digits in
+          // the half-track the pair gets.
+          inputClassName="px-0.5 py-1.5 text-center"
+          // The table header names the two sides (`RepsColumnHeader`); a label
+          // here would add a line to every unilateral row and shrink the ✓.
+          labelPlacement="none"
+        />
+      ) : (
+        <NumberField
+          value={reps}
+          onChange={(next) => { userEdited.current = true; setReps(next) }}
+          decimal={false}
+          min={0}
+          placeholder={exercise.reps != null ? String(exercise.reps) : ""}
+          aria-label={t.workouts.repsColumn}
+          className="min-w-0 px-1.5 py-1.5 text-center text-sm"
+        />
+      )}
       {showRpe && (
         <EffortPicker
           kind="rpe"
@@ -711,7 +801,8 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
           onClick={handleLog}
           // 0 kg is a valid log (bodyweight work), 0 reps is not: the old
           // `!weight` check only worked because the state was the string "0".
-          disabled={saving || reps <= 0}
+          // A unilateral set needs a number on both sides to mean anything.
+          disabled={saving || (unilateral ? repsLeft <= 0 || repsRight <= 0 : reps <= 0)}
           className="flex h-6 w-6 items-center justify-center rounded-full bg-[#00ffff] text-black transition-opacity disabled:opacity-40 sm:h-7 sm:w-7"
           title={t.workouts.logSet}
         >
@@ -867,6 +958,12 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
   // Superset members carry their own effort flags, so each table decides.
   const showRpe = !!Number(exercise.track_rpe ?? exercise.trackRpe ?? 0)
   const showRir = !!Number(exercise.track_rir ?? exercise.trackRir ?? 0)
+  const unilateral = isUnilateralExercise(exercise)
+  const targetPair = repsPair({
+    reps: exercise.reps,
+    reps_left: exercise.reps_left ?? exercise.repsLeft,
+    reps_right: exercise.reps_right ?? exercise.repsRight,
+  })
   const { t } = useT()
 
   return (
@@ -878,7 +975,7 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
             <p className="truncate text-xs font-semibold text-white">{exercise.name}</p>
           </div>
           <p className="ml-5 text-[10px] text-[#888888]">
-            {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {exercise.reps} {t.traineeDetail?.reps || "reps"}
+            {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {unilateral ? `${targetPair.left}/${targetPair.right}` : exercise.reps} {t.traineeDetail?.reps || "reps"}
             {(exercise.target_weight ?? exercise.targetWeight) != null && Number(exercise.target_weight ?? exercise.targetWeight) > 0 && ` @ ${formatLoad(exercise.target_weight ?? exercise.targetWeight, exercise.weight_unit ?? exercise.weightUnit, t.workouts.loadPlates)}`}
             {showRpe && exercise.rpe != null && (
               <span className="ml-1.5 font-bold" style={{ color: rpeColor(exercise.rpe) }}>RPE {exercise.rpe}</span>
@@ -898,7 +995,7 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
           <span className="truncate">{t.workouts?.setColumn || "Set"}</span>
           <span className="truncate text-center">{t.workouts?.lastColumn || "Last"}</span>
           <span className="truncate text-center">{weightColumnLabel(exercise, t)}</span>
-          <span className="truncate text-center">{t.workouts?.repsColumn || "Reps"}</span>
+          <RepsColumnHeader unilateral={unilateral} />
           {showRpe && <span className="truncate text-center">{t.workouts.rpeLabel}</span>}
           {showRir && <span className="truncate text-center">{t.workouts.rirLabel}</span>}
           <span aria-hidden />
@@ -1029,6 +1126,12 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
   // Only exercises whose plan asked for effort get the extra columns.
   const showRpe = !!Number(exercise.track_rpe ?? exercise.trackRpe ?? 0)
   const showRir = !!Number(exercise.track_rir ?? exercise.trackRir ?? 0)
+  const unilateral = isUnilateralExercise(exercise)
+  const targetPair = repsPair({
+    reps: exercise.reps,
+    reps_left: exercise.reps_left ?? exercise.repsLeft,
+    reps_right: exercise.reps_right ?? exercise.repsRight,
+  })
   const progressColor = isComplete ? "#00ff88" : completedCount > 0 ? "#ffd700" : "#555555"
   const progressPercent = rowCount > 0 ? Math.round((completedCount / rowCount) * 100) : 0
 
@@ -1049,7 +1152,7 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
             </span>
           </div>
           <p className="mt-0.5 text-xs text-[#555555]">
-            {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {exercise.reps} {t.traineeDetail?.reps || "reps"}
+            {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {unilateral ? `${targetPair.left}/${targetPair.right}` : exercise.reps} {t.traineeDetail?.reps || "reps"}
             {targetWeight != null && targetWeight > 0 && ` @ ${formatLoad(targetWeight, exercise.weight_unit ?? exercise.weightUnit, t.workouts.loadPlates)}`}
             {showRpe && exercise.rpe != null && (
               <span className="ml-1.5 font-bold" style={{ color: rpeColor(exercise.rpe) }}>RPE {exercise.rpe}</span>
@@ -1070,7 +1173,7 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
           <span className="truncate">{t.workouts?.setColumn || "Set"}</span>
           <span className="truncate text-center">{t.workouts?.lastColumn || "Last"}</span>
           <span className="truncate text-center">{weightColumnLabel(exercise, t)}</span>
-          <span className="truncate text-center">{t.workouts?.repsColumn || "Reps"}</span>
+          <RepsColumnHeader unilateral={unilateral} />
           {showRpe && <span className="truncate text-center">{t.workouts.rpeLabel}</span>}
           {showRir && <span className="truncate text-center">{t.workouts.rirLabel}</span>}
           <span aria-hidden />
@@ -1623,6 +1726,10 @@ interface BuilderExercise {
   notes: string
   isCardio?: boolean
   isSuperset?: boolean
+  /** Trained one side at a time, with an independent target per side. */
+  isUnilateral?: boolean
+  repsLeft?: number
+  repsRight?: number
   /** Target effort of the exercise and whether the trainee must report it. */
   rpe?: number | null
   rir?: number | null
@@ -1663,6 +1770,12 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
           {ex.isCardio && (
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ backgroundColor: "rgba(0,255,255,0.12)", color: "#00ffff" }}>{t.programs.cardio}</span>
           )}
+          {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
+            <UnilateralToggle
+              active={!!ex.isUnilateral}
+              onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
+            />
+          )}
         </button>
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-4 w-4" /></button>
@@ -1699,9 +1812,20 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
                     </label>
                   )}
                 </div>
-                <NumberField value={ex[field]} decimal={field === "weight"}
-                  min={0} max={field === "weight" ? 2000 : field === "sets" ? 50 : 999}
-                  onChange={(v) => onChange(ex.id, field, v)} className="px-3 py-2 text-sm" />
+                {field === "reps" && ex.isUnilateral ? (
+                  <RepsPairField
+                    left={ex.repsLeft ?? ex.reps}
+                    right={ex.repsRight ?? ex.reps}
+                    onChange={(side, value) => onChange(ex.id, side === "left" ? "repsLeft" : "repsRight", value)}
+                    inputClassName="py-2 text-sm"
+                    // Same height as the single Reps input on a bilateral row.
+                    labelPlacement="inside"
+                  />
+                ) : (
+                  <NumberField value={ex[field]} decimal={field === "weight"}
+                    min={0} max={field === "weight" ? 2000 : field === "sets" ? 50 : 999}
+                    onChange={(v) => onChange(ex.id, field, v)} className="px-3 py-2 text-sm" />
+                )}
               </div>
             ))}
           </div>
@@ -1750,12 +1874,24 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
     setExercises(prev => [...prev, {
       id: newExerciseRowId(), name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "",
       isCardio: false, isSuperset: false, trackRpe: false, trackRir: false, rpe: null, rir: null,
+      isUnilateral: false, repsLeft: 10, repsRight: 10,
     }])
 
   const updateExercise = (id: string, field: keyof BuilderExercise, value: string | number | boolean) =>
-    setExercises(prev => prev.map((ex) => ex.id === id
-      ? { ...ex, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
-      : ex))
+    setExercises(prev => prev.map((ex) => {
+      if (ex.id !== id) return ex
+      // Turning per-side on seeds both sides with the reps the row already had,
+      // so the two fields never start at zero.
+      const seeded = field === "isUnilateral" && value
+        ? { repsLeft: ex.repsLeft || ex.reps, repsRight: ex.repsRight || ex.reps }
+        : {}
+      return {
+        ...ex,
+        [field]: value,
+        ...seeded,
+        ...(field === "name" ? { exerciseLibraryId: undefined } : {}),
+      }
+    }))
 
   const updateEffort = (id: string, patch: EffortPatch) =>
     setExercises(prev => prev.map((ex) => ex.id === id ? { ...ex, ...patch } : ex))
@@ -1767,7 +1903,7 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
 
   const openPicker = (id: string) => setPickerTargetId(id)
 
-  const handlePickExercise = ({ name: exName, isCardio, exerciseLibraryId }: { name: string; isCardio: boolean; exerciseLibraryId?: number | null }) => {
+  const handlePickExercise = ({ name: exName, isCardio, isUnilateral, exerciseLibraryId }: { name: string; isCardio: boolean; isUnilateral?: boolean; exerciseLibraryId?: number | null }) => {
     if (!pickerTargetId) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     setExercises(prev => prev.map(ex => ex.id === pickerTargetId
@@ -1775,6 +1911,10 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
           ...ex,
           name: exName,
           isCardio,
+          // Cardio never logs reps per side; a unilateral movement starts both
+          // sides at the reps the row already carries.
+          isUnilateral: isCardio ? false : (isUnilateral ?? false),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: ex.repsLeft || ex.reps, repsRight: ex.repsRight || ex.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           // A different movement means a different effort target.
           ...(ex.name === exName ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
@@ -2011,25 +2151,35 @@ export function WorkoutsView() {
         name: data.name,
         description: data.description,
         scheduledDate: data.scheduledDate,
-        exercises: data.exercises.map((ex, i) => ({
-          exerciseLibraryId: ex.exerciseLibraryId ?? null,
-          name: ex.name,
-          sets: ex.sets,
-          reps: ex.reps,
-          targetWeight: ex.weight,
-          weightUnit: ex.weightUnit,
-          // Bi-serie convention: the linked exercise rests 0 s (backend stores -1)
-          restTime: i > 0 && ex.isSuperset ? -1 : 60,
-          notes: serializeCoachNote(ex.notes, user),
-          exerciseOrder: i,
-          // Target effort is opt-in: the flag and its value travel together so
-          // the trainee's session table knows whether to ask for RPE/RIR.
-          track_rpe: ex.trackRpe ? 1 : 0,
-          track_rir: ex.trackRir ? 1 : 0,
-          rpe: ex.trackRpe ? ex.rpe ?? null : null,
-          rir: ex.trackRir ? ex.rir ?? null : null,
-          is_cardio: ex.isCardio ? 1 : 0,
-        })),
+        exercises: data.exercises.map((ex, i) => {
+          // A unilateral row sends both sides; `reps` carries the lower one so a
+          // reader that only knows the legacy column still gets the real target.
+          const unilateral = !!ex.isUnilateral && !ex.isCardio
+          const repsLeft = Math.round(ex.repsLeft ?? ex.reps)
+          const repsRight = Math.round(ex.repsRight ?? ex.reps)
+          return {
+            exerciseLibraryId: ex.exerciseLibraryId ?? null,
+            name: ex.name,
+            sets: ex.sets,
+            reps: unilateral ? Math.min(repsLeft, repsRight) : ex.reps,
+            targetWeight: ex.weight,
+            weightUnit: ex.weightUnit,
+            // Bi-serie convention: the linked exercise rests 0 s (backend stores -1)
+            restTime: i > 0 && ex.isSuperset ? -1 : 60,
+            notes: serializeCoachNote(ex.notes, user),
+            exerciseOrder: i,
+            // Target effort is opt-in: the flag and its value travel together so
+            // the trainee's session table knows whether to ask for RPE/RIR.
+            track_rpe: ex.trackRpe ? 1 : 0,
+            track_rir: ex.trackRir ? 1 : 0,
+            rpe: ex.trackRpe ? ex.rpe ?? null : null,
+            rir: ex.trackRir ? ex.rir ?? null : null,
+            is_cardio: ex.isCardio ? 1 : 0,
+            is_unilateral: unilateral ? 1 : 0,
+            reps_left: unilateral ? repsLeft : null,
+            reps_right: unilateral ? repsRight : null,
+          }
+        }),
       }
       await apiFetch("/workout-plans", { method: "POST", body: JSON.stringify(payload) })
       setBuilderOpen(false)

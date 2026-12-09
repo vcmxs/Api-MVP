@@ -22,6 +22,7 @@ import {
 import { cn } from "@/lib/utils"
 import { formatLoad } from "@/lib/format"
 import { formatEffort, rirColor, rpeColor } from "@/lib/intensity"
+import { formatSetReps } from "@/lib/unilateral"
 import { useLanguage, useT } from "@/lib/i18n"
 import {
   buildChartData,
@@ -48,14 +49,15 @@ import {
 } from "@/lib/progression-analytics"
 import { PeriodLabelTrigger } from "./progression-period-picker"
 
-type MetricKey = "oneRm" | "maxWeight" | "volume" | "effort"
+type MetricKey = "oneRm" | "maxWeight" | "volume" | "reps" | "effort"
 
-const METRIC_ORDER: MetricKey[] = ["oneRm", "maxWeight", "volume", "effort"]
+const METRIC_ORDER: MetricKey[] = ["oneRm", "maxWeight", "volume", "reps", "effort"]
 
 const METRIC_COLORS: Record<MetricKey, string> = {
   oneRm: "#00ffff",
   maxWeight: "#3b82f6",
   volume: "#00ff88",
+  reps: "#ff7a45",
   effort: "#ffd700",
 }
 
@@ -64,6 +66,7 @@ const DEFAULT_METRICS: Record<MetricKey, boolean> = {
   oneRm: true,
   maxWeight: false,
   volume: false,
+  reps: false,
   effort: false,
 }
 
@@ -176,6 +179,19 @@ function MetricValueRows({
       value: formatLoad(Math.round(datum.volume), unit, t.workouts.loadPlates),
     })
   }
+  if (activeMetrics.reps && datum.reps !== null) {
+    // A unilateral bucket also reports the two sides, so `17 (10/7)` reads as
+    // "ten reps on the left plus seven on the right".
+    const sides =
+      datum.repsLeft !== null && datum.repsRight !== null
+        ? ` (${datum.repsLeft}/${datum.repsRight})`
+        : ""
+    items.push({
+      key: "reps",
+      label: pv.metricRepsLabel,
+      value: `${datum.reps}${sides}`,
+    })
+  }
   if (activeMetrics.effort && datum.effort !== null) {
     items.push({
       key: "effort",
@@ -215,7 +231,7 @@ function BestSetLine({ datum, dateLocale }: { datum: ChartDatum; dateLocale: str
   return (
     <p className="mt-1 text-[11px] text-[#aaaaaa]">
       <span className="text-[#555555]">{t.progressionView.bestSetLabel}: </span>
-      {formatLoad(best.weight, best.unit, t.workouts.loadPlates)} × {best.reps ?? "—"}
+      {formatLoad(best.weight, best.unit, t.workouts.loadPlates)} × {formatSetReps(best)}
       {best.setNumber !== null
         ? ` · ${t.progressionView.setLabel.replace("{number}", String(best.setNumber))}`
         : ""}
@@ -422,7 +438,7 @@ function LogRow({ log, dateLocale }: { log: DecoratedLog; dateLocale: string }) 
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2.5">
         <span className="text-sm font-medium text-white">
-          {formatLoad(set.weight, set.unit, t.workouts.loadPlates)} × {set.reps ?? "—"}
+          {formatLoad(set.weight, set.unit, t.workouts.loadPlates)} × {formatSetReps(set)}
         </span>
         {set.orm !== null && (
           <span className="text-xs font-bold text-[#00ffff]">
@@ -553,6 +569,22 @@ export function ProgressionAnalysis({
   const [showInfo, setShowInfo] = useState(false)
   const [showAllLogs, setShowAllLogs] = useState(false)
 
+  /**
+   * An exercise logged without load — bodyweight work, a machine with no weight
+   * reference, a unilateral set entered at 0 kg — has no mass to plot: 1RM, max
+   * weight and volume would all be a flat zero. Reps are the only thing that
+   * actually moved, so that series switches itself on and 1RM steps aside until
+   * a load shows up. Both stay manually toggleable.
+   */
+  useEffect(() => {
+    if (sets.length === 0) return
+    const hasLoad = sets.some((set) => set.isMass && (set.weight ?? 0) > 0)
+    if (hasLoad) return
+    setMetrics((current) =>
+      current.reps && !current.oneRm ? current : { ...current, reps: true, oneRm: false },
+    )
+  }, [sets])
+
   // In the real view rows arrive asynchronously; re-anchor once they land.
   useEffect(() => {
     if (anchored.current || !latestMassSet) return
@@ -638,6 +670,7 @@ export function ProgressionAnalysis({
     oneRm: pv.metricOneRmLabel,
     maxWeight: pv.metricMaxWeightLabel,
     volume: pv.metricVolumeLabel,
+    reps: pv.metricRepsLabel,
     effort: pv.metricEffortLabel,
   }
 
@@ -795,7 +828,7 @@ export function ProgressionAnalysis({
             <ResponsiveContainer width="100%" height={240}>
               <LineChart
                 data={chartData}
-                margin={{ top: 5, right: metrics.volume ? 6 : 2, left: 0, bottom: 0 }}
+                margin={{ top: 5, right: metrics.volume || metrics.reps ? 6 : 2, left: 0, bottom: 0 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.04)" />
                 <XAxis
@@ -806,11 +839,15 @@ export function ProgressionAnalysis({
                 />
                 <YAxis
                   yAxisId="weight"
+                  // Both mass series can be off (a 0 kg exercise turns 1RM off
+                  // automatically): with nothing to scale, the axis would only
+                  // label an empty range and eat 46px.
+                  hide={!(metrics.oneRm || metrics.maxWeight)}
                   tick={{ fill: "#555", fontSize: 11 }}
                   axisLine={false}
                   tickLine={false}
                   unit={massUnit}
-                  width={46}
+                  width={metrics.oneRm || metrics.maxWeight ? 46 : 0}
                 />
                 {metrics.volume && (
                   <YAxis
@@ -821,6 +858,20 @@ export function ProgressionAnalysis({
                     tickLine={false}
                     unit={massUnit}
                     width={56}
+                  />
+                )}
+                {metrics.reps && (
+                  <YAxis
+                    yAxisId="reps"
+                    orientation="right"
+                    // Volume already owns the right edge: two scales stacked on
+                    // the same side would overlap, so reps hides its axis then.
+                    hide={metrics.volume}
+                    tick={{ fill: "#555", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    allowDecimals={false}
+                    width={metrics.volume ? 0 : 40}
                   />
                 )}
                 {metrics.effort && <YAxis yAxisId="effort" hide domain={[0, 10]} />}
@@ -871,6 +922,20 @@ export function ProgressionAnalysis({
                     stroke={METRIC_COLORS.volume}
                     strokeWidth={2}
                     dot={renderDot(METRIC_COLORS.volume)}
+                    activeDot={{ r: 5 }}
+                    connectNulls={false}
+                    isAnimationActive={false}
+                  />
+                )}
+                {metrics.reps && (
+                  <Line
+                    yAxisId="reps"
+                    type="monotone"
+                    dataKey="reps"
+                    name={pv.metricRepsLabel}
+                    stroke={METRIC_COLORS.reps}
+                    strokeWidth={2}
+                    dot={renderDot(METRIC_COLORS.reps)}
                     activeDot={{ r: 5 }}
                     connectNulls={false}
                     isAnimationActive={false}

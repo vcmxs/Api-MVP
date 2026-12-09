@@ -22,6 +22,11 @@ type ProgressionRow = {
   reps?: number
   reps_completed?: number
   repsCompleted?: number
+  /** Per-side result of a unilateral set (migration 019). */
+  reps_left?: number | null
+  reps_right?: number | null
+  repsLeft?: number | null
+  repsRight?: number | null
   weightUnit?: string
   weight_unit?: string
   /** Effort the trainee reported for that set: INTEGER 0–10, `-1` = RIR failure. */
@@ -34,6 +39,9 @@ export type PreviousSessionSet = {
   setNumber: number
   weight: number
   reps: number
+  /** Per-side counts of a unilateral set; `null` when it was logged bilateral. */
+  repsLeft?: number | null
+  repsRight?: number | null
   /** "kg" / "lb" / "plates" as the set was logged (may be missing on old rows). */
   weightUnit?: string
   rpe: number | null
@@ -142,6 +150,8 @@ export function usePreviousSessionLogs(exerciseName: string, workoutDate?: strin
           setNumber: setNum,
           weight: w,
           reps: r,
+          repsLeft: toNumber(l.repsLeft ?? l.reps_left),
+          repsRight: toNumber(l.repsRight ?? l.reps_right),
           weightUnit: l.weightUnit ?? l.weight_unit,
           // `-1` is the RIR failure sentinel and is forwarded untouched; the
           // display helpers (`lib/intensity`) are what paint it.

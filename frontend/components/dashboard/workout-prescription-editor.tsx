@@ -6,6 +6,7 @@ import { NumberField } from "@/components/ui/number-field"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { suggestsUnilateral } from "@/lib/unilateral"
 import {
   buildPrescriptionPayload,
   countLoggedSets,
@@ -20,6 +21,7 @@ import { ExercisePickerSheet, type PickedExercise } from "./exercise-picker-shee
 import { EffortFields } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { PreviousSessionChips } from "./previous-session-chips"
+import { RepsPairField, UnilateralToggle } from "./reps-pair-field"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, useExerciseReorder,
 } from "./exercise-reorder"
@@ -92,35 +94,71 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
 
   const handlePicked = (picked: PickedExercise) => {
     if (picker?.mode === "change") {
+      const rowId = picker.rowId
       // Swapping the movement unlinks the row from its plan row: keeping the id
       // would leave the old exercise's logs hanging from a different exercise.
-      patchRow(picker.rowId, {
-        name: picked.name,
-        // The catalog id must move with the name: the API resolves the row by
-        // its catalog id before the name, so a leftover id would rewrite the
-        // name back to the previous exercise and the swap would silently drop.
-        exerciseLibraryId: picked.exerciseLibraryId ?? null,
-        isCardio: picked.isCardio,
-        exerciseId: undefined,
-        logs: [],
-        // The cue written for the old movement must not ride along with the new
-        // one, and this editor has no note field to clear it by hand. The API
-        // writes whatever arrives (`notes = $7`), so an empty string wipes it.
-        notes: "",
-        notesTouched: true,
-        // The old exercise's target effort means nothing for the new movement.
-        rpe: null,
-        rir: null,
-        trackRpe: false,
-        trackRir: false,
-      })
+      setDraft((prev) => prev.map((row) => {
+        if (row.rowId !== rowId) return row
+        const isUnilateral = picked.isUnilateral ?? false
+        return {
+          ...row,
+          name: picked.name,
+          // The catalog id must move with the name: the API resolves the row by
+          // its catalog id before the name, so a leftover id would rewrite the
+          // name back to the previous exercise and the swap would silently drop.
+          exerciseLibraryId: picked.exerciseLibraryId ?? null,
+          isCardio: picked.isCardio,
+          isUnilateral: picked.isCardio ? false : isUnilateral,
+          // A new movement starts both sides at the reps the row already had, so
+          // turning a swap into a unilateral row never leaves an empty target.
+          repsLeft: isUnilateral ? row.reps : row.repsLeft,
+          repsRight: isUnilateral ? row.reps : row.repsRight,
+          exerciseId: undefined,
+          logs: [],
+          // The cue written for the old movement must not ride along with the new
+          // one, and this editor has no note field to clear it by hand. The API
+          // writes whatever arrives (`notes = $7`), so an empty string wipes it.
+          notes: "",
+          notesTouched: true,
+          // The old exercise's target effort means nothing for the new movement.
+          rpe: null,
+          rir: null,
+          trackRpe: false,
+          trackRir: false,
+        }
+      }))
     } else {
       setDraft((prev) => [
         ...prev,
-        newDraftExercise(picked.name, picked.isCardio, picked.exerciseLibraryId ?? null),
+        newDraftExercise(
+          picked.name,
+          picked.isCardio,
+          picked.exerciseLibraryId ?? null,
+          picked.isUnilateral ?? false,
+        ),
       ])
     }
     setPicker(null)
+  }
+
+  /**
+   * Flip one row between bilateral and per-side.
+   *
+   * Turning it on seeds both sides from the shared target; turning it off keeps
+   * the pair in the draft (nothing is lost if the coach changes their mind
+   * before saving) but the payload sends `is_unilateral: 0` with no pair.
+   */
+  const toggleUnilateral = (row: DraftExercise) => {
+    const isUnilateral = !row.isUnilateral
+    patchRow(row.rowId, {
+      isUnilateral,
+      ...(isUnilateral
+        ? {
+            repsLeft: row.repsLeft || row.reps,
+            repsRight: row.repsRight || row.reps,
+          }
+        : {}),
+    })
   }
 
   const handleSave = async () => {
@@ -220,6 +258,12 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                       {t.programs.cardio}
                     </span>
                   )}
+                  {!row.isCardio && suggestsUnilateral(row) && (
+                    <UnilateralToggle
+                      active={row.isUnilateral}
+                      onToggle={() => toggleUnilateral(row)}
+                    />
+                  )}
                 </button>
                 <ReorderArrows index={index} total={draft.length} reorder={reorder} className="md:hidden" />
                 <button
@@ -290,20 +334,39 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                   </div>
                 ) : (
                   <>
-                    <div>
-                      <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">
-                        {t.workouts.repsLabel}
-                      </label>
-                      <NumberField
-                        value={row.reps}
-                        decimal={false}
-                        min={0}
-                        max={999}
-                        aria-label={t.workouts.repsLabel}
-                        onChange={(v) => patchRow(row.rowId, { reps: v })}
-                        className="bg-[#0a0a0f]"
-                      />
-                    </div>
+                    {row.isUnilateral ? (
+                      <div className="min-w-0">
+                        <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">
+                          {t.workouts.repsLabel}
+                        </label>
+                        <RepsPairField
+                          left={row.repsLeft}
+                          right={row.repsRight}
+                          onChange={(side, value) =>
+                            patchRow(row.rowId, side === "left" ? { repsLeft: value } : { repsRight: value })
+                          }
+                          inputClassName="bg-[#0a0a0f]"
+                          // Marker inside the field keeps the unilateral row the
+                          // same height as a bilateral one.
+                          labelPlacement="inside"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">
+                          {t.workouts.repsLabel}
+                        </label>
+                        <NumberField
+                          value={row.reps}
+                          decimal={false}
+                          min={0}
+                          max={999}
+                          aria-label={t.workouts.repsLabel}
+                          onChange={(v) => patchRow(row.rowId, { reps: v })}
+                          className="bg-[#0a0a0f]"
+                        />
+                      </div>
+                    )}
                     <div>
                       <div className="mb-0.5 flex h-5 items-center">
                         <LoadUnitToggle

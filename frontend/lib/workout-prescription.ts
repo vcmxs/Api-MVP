@@ -1,6 +1,7 @@
 import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
 import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { isLogCompleted, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
+import { repsPair } from "@/lib/unilateral"
 
 /**
  * Shared prescription editing model.
@@ -41,6 +42,13 @@ export interface PrescriptionExercise {
   exerciseOrder?: number
   is_cardio?: boolean | number
   isCardio?: boolean | number
+  /** Trained one side at a time, with its own rep target per side. */
+  is_unilateral?: boolean | number
+  isUnilateral?: boolean | number
+  reps_left?: number | null
+  reps_right?: number | null
+  repsLeft?: number | null
+  repsRight?: number | null
   track_rpe?: boolean | number
   trackRpe?: boolean | number
   track_rir?: boolean | number
@@ -88,6 +96,10 @@ export interface DraftExercise {
   /** True once the editor's note field was edited; untouched notes go back verbatim. */
   notesTouched: boolean
   isCardio: boolean
+  /** Trained one side at a time; `repsLeft`/`repsRight` are the two targets. */
+  isUnilateral: boolean
+  repsLeft: number
+  repsRight: number
   isSuperset: boolean
   /** Logged sets of the plan row, used for the badge and the loss warning. */
   logs?: PrescriptionLog[]
@@ -119,6 +131,10 @@ export interface PrescriptionPayloadRow {
   targetDistance?: number
   targetDuration?: number
   is_cardio: 0 | 1
+  /** Per-side target of a unilateral exercise; `null` on a bilateral row. */
+  is_unilateral?: 0 | 1
+  reps_left?: number | null
+  reps_right?: number | null
 }
 
 /** Full response of the update route: how many logged sets the save dropped. */
@@ -146,6 +162,14 @@ function draftRowId(): string {
 export function toDraftExercise(ex: PrescriptionExercise, userId?: number | string): DraftExercise {
   const id = asRowId(ex.id)
   const restTime = ex.restTime ?? ex.rest_time
+  // Both sides fall back to the shared target: a plan saved before 019 has the
+  // flag but no pair, and an empty pair would ask the trainee for two numbers
+  // the coach never prescribed.
+  const pair = repsPair({
+    reps: ex.reps,
+    reps_left: ex.reps_left ?? ex.repsLeft,
+    reps_right: ex.reps_right ?? ex.repsRight,
+  })
   return {
     rowId: id != null ? `row-${id}` : draftRowId(),
     exerciseId: id,
@@ -158,6 +182,9 @@ export function toDraftExercise(ex: PrescriptionExercise, userId?: number | stri
     notes: getCoachNoteDraft(ex.notes, userId),
     notesTouched: false,
     isCardio: Boolean(ex.isCardio ?? ex.is_cardio),
+    isUnilateral: Boolean(ex.isUnilateral ?? ex.is_unilateral ?? false),
+    repsLeft: pair.left ?? 0,
+    repsRight: pair.right ?? 0,
     // The backend encodes "this row hangs from the one above" as `rest_time = -1`.
     isSuperset: restTime === -1,
     logs: ex.logs,
@@ -182,18 +209,23 @@ export function newDraftExercise(
   name: string,
   isCardio = false,
   exerciseLibraryId: number | null = null,
+  isUnilateral = false,
 ): DraftExercise {
+  const reps = isCardio ? 20 : 10
   return {
     rowId: draftRowId(),
     exerciseLibraryId,
     name,
     sets: 3,
-    reps: isCardio ? 20 : 10,
+    reps,
     weight: 0,
     weightUnit: "kg",
     notes: "",
     notesTouched: false,
     isCardio,
+    isUnilateral,
+    repsLeft: reps,
+    repsRight: reps,
     isSuperset: false,
     logs: [],
     // Effort tracking is opt-in per exercise and starts off, exactly like the
@@ -315,12 +347,18 @@ export function buildPrescriptionPayload(
       const trackRpe = row.trackRpe ?? before?.trackRpe ?? before?.track_rpe ?? 0
       const trackRir = row.trackRir ?? before?.trackRir ?? before?.track_rir ?? 0
 
+      // A unilateral row sends both sides; `reps` carries the lower one so any
+      // reader that only knows the legacy column still gets the real workload.
+      const unilateral = row.isUnilateral && !row.isCardio
+      const repsLeft = Math.max(0, Math.round(row.repsLeft || 0))
+      const repsRight = Math.max(0, Math.round(row.repsRight || 0))
+
       return {
         id: row.exerciseId,
         exerciseLibraryId: row.exerciseLibraryId ?? null,
         name: row.name.trim(),
         sets: row.sets,
-        reps: row.reps,
+        reps: unilateral ? Math.min(repsLeft, repsRight) : row.reps,
         targetWeight: row.weight,
         weightUnit: row.weightUnit,
         restTime,
@@ -335,6 +373,9 @@ export function buildPrescriptionPayload(
         targetDistance: row.targetDistance ?? before?.targetDistance ?? before?.target_distance,
         targetDuration: row.targetDuration ?? before?.targetDuration ?? before?.target_duration,
         is_cardio: row.isCardio ? 1 : 0,
+        is_unilateral: unilateral ? 1 : 0,
+        reps_left: unilateral ? repsLeft : null,
+        reps_right: unilateral ? repsRight : null,
       }
     })
 }

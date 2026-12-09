@@ -14,6 +14,11 @@ export interface ProgressionSetRow {
   weightUnit?: string
   weight_unit?: string
   reps?: number | string | null
+  /** Per-side result of a unilateral set; `reps` already holds the lower side. */
+  repsLeft?: number | string | null
+  repsRight?: number | string | null
+  reps_left?: number | string | null
+  reps_right?: number | string | null
   setNumber?: number
   set_number?: number
   rpe?: number | string | null
@@ -26,6 +31,9 @@ export interface NormalizedSet {
   when: Date
   weight: number | null
   reps: number | null
+  /** Per-side result of a unilateral set; `null` on a bilateral one. */
+  repsLeft: number | null
+  repsRight: number | null
   unit: string
   setNumber: number | null
   rpe: number | null
@@ -79,6 +87,15 @@ export interface ChartDatum {
   oneRm: number | null
   maxWeight: number | null
   volume: number | null
+  /**
+   * Reps performed in the bucket. `null` when the bucket has no rep count at
+   * all. On a unilateral exercise both sides add up: `reps` alone only holds
+   * the weaker side, so counting it once would understate the work.
+   */
+  reps: number | null
+  /** Per-side reps of the bucket; `null` unless it has unilateral sets. */
+  repsLeft: number | null
+  repsRight: number | null
   effort: number | null
   effortKind: "rpe" | "rir" | null
   bestSet: NormalizedSet | null
@@ -207,6 +224,9 @@ export function normalizeSets(rows: ProgressionSetRow[]): NormalizedSet[] {
     const unit = normalizeUnit(rawUnit)
     const weight = toNumber(row.weight)
     const reps = toNumber(row.reps)
+    // A unilateral set keeps the exact pair; `reps` above is the lower side.
+    const repsLeft = toNumber(row.repsLeft ?? row.reps_left)
+    const repsRight = toNumber(row.repsRight ?? row.reps_right)
     const isMass = !plates && weight !== null
 
     const suppliedOrm = toNumber(row.oneRepMax ?? row.one_rep_max)
@@ -224,6 +244,8 @@ export function normalizeSets(rows: ProgressionSetRow[]): NormalizedSet[] {
       when,
       weight,
       reps,
+      repsLeft,
+      repsRight,
       unit,
       setNumber: row.setNumber ?? row.set_number ?? null,
       rpe: rawRpe !== null ? Math.round(rawRpe) : null,
@@ -462,6 +484,24 @@ function aggregateGroup(
 
   const volume = mass.reduce((sum, set) => sum + set.volume, 0)
 
+  // Reps are the only series that survives a 0 kg log (bodyweight work, a
+  // machine with no load reference) and the only one that tells a unilateral
+  // story — so the two sides are summed per set instead of counting `reps`,
+  // which only holds the weaker side, once.
+  const sided = group.filter((set) => set.repsLeft !== null || set.repsRight !== null)
+  const repsLeft = sided.length > 0
+    ? sided.reduce((sum, set) => sum + (set.repsLeft ?? 0), 0)
+    : null
+  const repsRight = sided.length > 0
+    ? sided.reduce((sum, set) => sum + (set.repsRight ?? 0), 0)
+    : null
+  const reps = group.reduce<number | null>((sum, set) => {
+    const counted = set.repsLeft !== null || set.repsRight !== null
+      ? (set.repsLeft ?? 0) + (set.repsRight ?? 0)
+      : set.reps
+    return counted === null ? sum : (sum ?? 0) + counted
+  }, null)
+
   return {
     key: bucketKey(when, bucket),
     label: bucketLabel(when, bucket, dateLocale, withYear),
@@ -470,6 +510,9 @@ function aggregateGroup(
     oneRm: orms.length > 0 ? Math.max(...orms) : null,
     maxWeight: weights.length > 0 ? Math.max(...weights) : null,
     volume: mass.length > 0 ? round(volume, 1) : null,
+    reps,
+    repsLeft,
+    repsRight,
     effort,
     effortKind,
     bestSet,

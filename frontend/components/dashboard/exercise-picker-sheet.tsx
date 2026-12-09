@@ -9,6 +9,7 @@ import { apiFetch } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { categoryLabel, exerciseCardSubtitle } from "@/lib/exercise-labels"
+import { suggestsUnilateral } from "@/lib/unilateral"
 import { ExerciseReferenceDialog } from "./exercise-reference-dialog"
 import { BackButton } from "./back-button"
 
@@ -21,6 +22,8 @@ export interface PickedExercise {
   /** Catalog id used to resolve the translation when the plan is read back. */
   exerciseLibraryId?: number | null
   isCardio: boolean
+  /** Trained one side at a time: the builders seed a per-side target. */
+  isUnilateral?: boolean
   thumbUrl?: string | null
 }
 
@@ -33,6 +36,7 @@ interface CatalogExercise {
   muscle_group?: string | null
   equipment?: string | null
   is_cardio?: boolean | number | null
+  is_unilateral?: boolean | number | null
   thumb_url?: string | null
   gif_url?: string | null
 }
@@ -332,6 +336,10 @@ export function ExercisePickerSheet({
       nameCanonical: exercise.name_canonical ?? exercise.name,
       exerciseLibraryId: exercise.id,
       isCardio: isCardioExercise(exercise),
+      // `is_unilateral` comes with every catalog row (migration 019 seeds it); the
+      // name heuristic is the fallback for a row whose flag was never set, so a
+      // database that has not run the seed still starts the row with a pair.
+      isUnilateral: suggestsUnilateral(exercise),
       thumbUrl: exercise.thumb_url ?? null,
     })
     handleOpenChange(false)

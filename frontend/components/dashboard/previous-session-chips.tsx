@@ -7,6 +7,7 @@ import { formatDecimal, formatLoad } from "@/lib/format"
 import { useLanguage, useT } from "@/lib/i18n"
 import { effortColor, formatEffort } from "@/lib/intensity"
 import { usePreviousSessionLogs, type PreviousSessionSet } from "@/lib/use-last-session-history"
+import { formatSetReps } from "@/lib/unilateral"
 
 /** Load pill of the block, the same cyan the read-only "Anterior" column uses. */
 const LOAD_CHIP_STYLE = { backgroundColor: "rgba(0,255,255,0.08)", color: "#00ffff" } as const
@@ -130,7 +131,7 @@ export function PreviousSessionDetail({ exerciseName, date, sets, weightUnit, tr
                 className="min-w-0 flex-1 truncate text-[10px] font-bold tabular-nums text-[#00ffff]"
                 title={loadOf(set)}
               >
-                {loadOf(set)}×{set.reps}
+                {loadOf(set)}×{formatSetReps(set)}
               </span>
               <span className="flex shrink-0 items-center gap-1">
                 {set.rpe == null && set.rir == null ? (
@@ -158,9 +159,10 @@ export function PreviousSessionDetail({ exerciseName, date, sets, weightUnit, tr
 
 /**
  * The block itself, for a screen with no per-set rows: one chip per load
- * (`62.5×12`) and, under it, the effort each of those sets was reported with,
- * painted with the shared scale. Untracked values are skipped, so a session
- * logged without effort looks exactly like it did before the effort rows existed.
+ * (`62.5×12`, or `62.5×10/8` for a set trained per side) and, under it, the effort
+ * each of those sets was reported with, painted with the shared scale. Untracked
+ * values are skipped, so a session logged without effort looks exactly like it did
+ * before the effort rows existed.
  */
 function SessionBlockRows({ sets }: { sets: PreviousSessionSet[] }) {
   const { t } = useT()
@@ -181,7 +183,7 @@ function SessionBlockRows({ sets }: { sets: PreviousSessionSet[] }) {
             className="rounded px-1.5 py-0.5 text-[9px] font-bold tabular-nums"
             style={LOAD_CHIP_STYLE}
           >
-            {formatDecimal(set.weight)}×{set.reps}
+            {formatDecimal(set.weight)}×{formatSetReps(set)}
           </span>
         ))}
         <Info className="h-2.5 w-2.5 shrink-0 text-[#444444]" aria-hidden />

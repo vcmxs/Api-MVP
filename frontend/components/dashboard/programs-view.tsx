@@ -18,10 +18,12 @@ import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { isPaymentInactive } from "@/lib/trainee-payment"
 import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
+import { suggestsUnilateral } from "@/lib/unilateral"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { PreviousSessionChips } from "./previous-session-chips"
+import { RepsSideMarker, UnilateralToggle } from "./reps-pair-field"
 import { AssignWorkoutModal } from "./assign-workout-modal"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
@@ -64,6 +66,13 @@ interface ProgramExercise {
   rir?: number | null
   exerciseOrder?: number
   isCardio?: boolean
+  /** Trained one side at a time, with an independent target per side. */
+  is_unilateral?: boolean | number
+  isUnilateral?: boolean
+  reps_left?: number | null
+  reps_right?: number | null
+  repsLeft?: number | null
+  repsRight?: number | null
   weightIncrement?: number
   weight_increment?: number
   /**
@@ -205,6 +214,10 @@ interface LocalWorkoutExercise {
   notes?: string
   isCardio?: boolean
   isSuperset?: boolean
+  /** Per-side target of a unilateral exercise. */
+  isUnilateral?: boolean
+  repsLeft?: number
+  repsRight?: number
 }
 
 interface LocalWorkoutRecord {
@@ -245,6 +258,12 @@ function localWorkoutToProgramWorkout(workout: LocalWorkoutRecord): ApiProgramWo
         exerciseOrder: index,
         is_cardio: ex.isCardio ? 1 : 0,
         isCardio: ex.isCardio ?? false,
+        // Per-side target: without it a unilateral routine stored in
+        // localStorage would be assigned as a bilateral one.
+        is_unilateral: ex.isUnilateral && !ex.isCardio ? 1 : 0,
+        isUnilateral: !!ex.isUnilateral && !ex.isCardio,
+        reps_left: ex.isUnilateral && !ex.isCardio ? (ex.repsLeft ?? ex.reps ?? 10) : null,
+        reps_right: ex.isUnilateral && !ex.isCardio ? (ex.repsRight ?? ex.reps ?? 10) : null,
       })),
   }
 }
@@ -361,14 +380,25 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
     setCreateExercises(p => [...p, {
       id, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false,
       trackRpe: false, trackRir: false, rpe: null, rir: null,
+      isUnilateral: false, repsLeft: 10, repsRight: 10,
     }])
     setExPickerTarget(id)
   }
 
   const updateCreateEx = (id: string, field: keyof BuilderEx, value: string | number | boolean) =>
-    setCreateExercises(p => p.map(e => e.id === id
-      ? { ...e, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
-      : e))
+    setCreateExercises(p => p.map(e => {
+      if (e.id !== id) return e
+      // Turning per-side on seeds both sides with the reps the row already had.
+      const seeded = field === "isUnilateral" && value
+        ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps }
+        : {}
+      return {
+        ...e,
+        [field]: value,
+        ...seeded,
+        ...(field === "name" ? { exerciseLibraryId: undefined } : {}),
+      }
+    }))
 
   const updateCreateEffort = (id: string, patch: EffortPatch) =>
     setCreateExercises(p => p.map(e => e.id === id ? { ...e, ...patch } : e))
@@ -379,7 +409,7 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
   const createReorder = useExerciseReorder((from, to) =>
     setCreateExercises(p => moveItem(p, from, to)))
 
-  const handlePickEx = ({ name: n, isCardio, exerciseLibraryId }: { name: string; isCardio: boolean; exerciseLibraryId?: number | null }) => {
+  const handlePickEx = ({ name: n, isCardio, isUnilateral, exerciseLibraryId }: { name: string; isCardio: boolean; isUnilateral?: boolean; exerciseLibraryId?: number | null }) => {
     if (!exPickerTarget) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     setCreateExercises(p => p.map(e => e.id === exPickerTarget
@@ -387,6 +417,8 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
           ...e,
           name: n,
           isCardio,
+          isUnilateral: isCardio ? false : (isUnilateral ?? false),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           // A different movement means a different effort target.
           ...(e.name === n ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
@@ -582,29 +614,40 @@ interface BuilderEx {
   /** "kg" for bar load, "plates" for a machine plate stack (stored in `weight_unit`). */
   weightUnit: LoadUnit
   notes: string; isCardio: boolean; isSuperset?: boolean
+  /** Trained one side at a time, with an independent target per side. */
+  isUnilateral?: boolean; repsLeft?: number; repsRight?: number
   /** Target effort of the exercise and whether the trainee must report it. */
   rpe?: number | null; rir?: number | null
   trackRpe?: boolean; trackRir?: boolean
 }
 
-const mapApiExToBuilderEx = (ex: any): BuilderEx => ({
-  id: ex.id ? `ex-${ex.id}` : `ex-${Date.now()}-${Math.random()}`,
-  exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? undefined,
-  name: ex.name || "",
-  sets: ex.sets || 3,
-  reps: ex.reps || 10,
-  weight: Number(ex.targetWeight ?? ex.target_weight ?? 0),
-  weightUnit: normalizeLoadUnit(ex.weightUnit ?? ex.weight_unit),
-  notes: ex.notes || "",
-  isSuperset: ex.isSuperset || ex.restTime === -1 || ex.rest_time === -1 || false,
-  isCardio: !!(ex.isCardio ?? ex.is_cardio ?? false),
-  // `template_exercises` answers camelCase (`trackRpe`) while the plan detail
-  // routes answer snake_case; both shapes are read here so an edit keeps them.
-  trackRpe: !!(ex.trackRpe ?? ex.track_rpe ?? 0),
-  trackRir: !!(ex.trackRir ?? ex.track_rir ?? 0),
-  rpe: ex.rpe ?? null,
-  rir: ex.rir ?? null,
-})
+const mapApiExToBuilderEx = (ex: any): BuilderEx => {
+  const isCardio = !!(ex.isCardio ?? ex.is_cardio ?? false)
+  return {
+    id: ex.id ? `ex-${ex.id}` : `ex-${Date.now()}-${Math.random()}`,
+    exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? undefined,
+    name: ex.name || "",
+    sets: ex.sets || 3,
+    reps: ex.reps || 10,
+    weight: Number(ex.targetWeight ?? ex.target_weight ?? 0),
+    weightUnit: normalizeLoadUnit(ex.weightUnit ?? ex.weight_unit),
+    notes: ex.notes || "",
+    isSuperset: ex.isSuperset || ex.restTime === -1 || ex.rest_time === -1 || false,
+    isCardio,
+    // Per-side target: a unilateral row from the API always carries the pair, and
+    // a plan saved before 019 falls back to the shared `reps` so both sides start
+    // at the target the coach already wrote.
+    isUnilateral: !isCardio && !!(ex.isUnilateral ?? ex.is_unilateral ?? false),
+    repsLeft: Number(ex.reps_left ?? ex.repsLeft ?? ex.reps ?? 0) || 0,
+    repsRight: Number(ex.reps_right ?? ex.repsRight ?? ex.reps ?? 0) || 0,
+    // `template_exercises` answers camelCase (`trackRpe`) while the plan detail
+    // routes answer snake_case; both shapes are read here so an edit keeps them.
+    trackRpe: !!(ex.trackRpe ?? ex.track_rpe ?? 0),
+    trackRir: !!(ex.trackRir ?? ex.track_rir ?? 0),
+    rpe: ex.rpe ?? null,
+    rir: ex.rir ?? null,
+  }
+}
 
 const mapLocalWorkoutExercise = (exercise: any, index: number): BuilderEx => ({
   id: exercise.id ? String(exercise.id) : `ex-local-${index}`,
@@ -617,6 +660,9 @@ const mapLocalWorkoutExercise = (exercise: any, index: number): BuilderEx => ({
   notes: exercise.notes || "",
   isCardio: Boolean(exercise.isCardio ?? exercise.is_cardio),
   isSuperset: Boolean(exercise.isSuperset) || exercise.restTime === -1 || exercise.rest_time === -1,
+  isUnilateral: Boolean(exercise.isUnilateral) && !Boolean(exercise.isCardio ?? exercise.is_cardio),
+  repsLeft: Number(exercise.repsLeft ?? exercise.reps_left ?? exercise.reps) || 0,
+  repsRight: Number(exercise.repsRight ?? exercise.reps_right ?? exercise.reps) || 0,
   trackRpe: Boolean(exercise.trackRpe ?? exercise.track_rpe),
   trackRir: Boolean(exercise.trackRir ?? exercise.track_rir),
   rpe: exercise.rpe ?? null,
@@ -627,27 +673,38 @@ const mapLocalWorkoutExercise = (exercise: any, index: number): BuilderEx => ({
  * Rows of a builder draft → the `exercises` array of `POST/PUT /workout-templates`.
  * Clicking either effort pill stores the flag and its target together, so the
  * trainee's session table only asks for the number the coach actually set.
+ *
+ * A unilateral row sends both sides (`reps_left`/`reps_right`) and the lower of
+ * the two as `reps`, which is what the legacy column means (see `utils/unilateral-reps`).
  */
-const toTemplateExercise = (e: BuilderEx, index: number) => ({
-  exerciseLibraryId: e.exerciseLibraryId ?? null,
-  name: e.name.trim(),
-  sets: e.sets,
-  reps: e.reps,
-  targetWeight: e.weight,
-  weightUnit: e.weightUnit,
-  restTime: index > 0 && e.isSuperset ? -1 : 60,
-  notes: e.notes || "",
-  exerciseOrder: index,
-  trackRpe: !!e.trackRpe,
-  trackRir: !!e.trackRir,
-  rpe: e.trackRpe ? e.rpe ?? null : null,
-  rir: e.trackRir ? e.rir ?? null : null,
-  isCardio: e.isCardio,
-})
+const toTemplateExercise = (e: BuilderEx, index: number) => {
+  const unilateral = !!e.isUnilateral && !e.isCardio
+  const repsLeft = Math.round(e.repsLeft ?? e.reps)
+  const repsRight = Math.round(e.repsRight ?? e.reps)
+  return {
+    exerciseLibraryId: e.exerciseLibraryId ?? null,
+    name: e.name.trim(),
+    sets: e.sets,
+    reps: unilateral ? Math.min(repsLeft, repsRight) : e.reps,
+    targetWeight: e.weight,
+    weightUnit: e.weightUnit,
+    restTime: index > 0 && e.isSuperset ? -1 : 60,
+    notes: e.notes || "",
+    exerciseOrder: index,
+    trackRpe: !!e.trackRpe,
+    trackRir: !!e.trackRir,
+    rpe: e.trackRpe ? e.rpe ?? null : null,
+    rir: e.trackRir ? e.rir ?? null : null,
+    isCardio: e.isCardio,
+    isUnilateral: unilateral,
+    repsLeft: unilateral ? repsLeft : null,
+    repsRight: unilateral ? repsRight : null,
+  }
+}
 
 function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, userId, dragHandle, reorderArrows }: {
   ex: BuilderEx; index: number
-  onChange: (id: string, field: keyof BuilderEx, value: string | number) => void
+  onChange: (id: string, field: keyof BuilderEx, value: string | number | boolean) => void
   onEffortChange: (id: string, patch: EffortPatch) => void
   onRemove: (id: string) => void; onPick: (id: string) => void
   /** Owner of the logs the row reads: the coach, since a template has no trainee yet. */
@@ -658,6 +715,8 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
   const { t } = useT()
   const [rawSets, setRawSets] = useState(String(ex.sets))
   const [rawReps, setRawReps] = useState(String(ex.reps))
+  const [rawRepsLeft, setRawRepsLeft] = useState(String(ex.repsLeft ?? ex.reps))
+  const [rawRepsRight, setRawRepsRight] = useState(String(ex.repsRight ?? ex.reps))
   const [rawWeight, setRawWeight] = useState(String(ex.weight))
   /**
    * The note box reads a clean draft out of the stored value (which may be the
@@ -671,6 +730,8 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
   // Sync display when parent resets the row (e.g. on exercise pick)
   useEffect(() => { setRawSets(String(ex.sets)) }, [ex.sets])
   useEffect(() => { setRawReps(String(ex.reps)) }, [ex.reps])
+  useEffect(() => { setRawRepsLeft(String(ex.repsLeft ?? ex.reps)) }, [ex.repsLeft, ex.reps])
+  useEffect(() => { setRawRepsRight(String(ex.repsRight ?? ex.reps)) }, [ex.repsRight, ex.reps])
   useEffect(() => { setRawWeight(String(ex.weight)) }, [ex.weight])
 
   const commitNum = (field: "sets" | "reps" | "weight", raw: string, max: number) => {
@@ -679,6 +740,14 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
     if (field === "sets") setRawSets(String(n))
     else if (field === "reps") setRawReps(String(n))
     else setRawWeight(String(n))
+  }
+
+  /** Same clamp-and-commit for one side of a unilateral row. */
+  const commitSide = (field: "repsLeft" | "repsRight", raw: string) => {
+    const n = Math.min(999, Math.max(0, parseFloat(raw) || 0))
+    onChange(ex.id, field, n)
+    if (field === "repsLeft") setRawRepsLeft(String(n))
+    else setRawRepsRight(String(n))
   }
 
   const inputCls = "w-full rounded-lg border border-white/[0.08] bg-[#161b22] px-2 py-1.5 text-xs text-white focus:border-[#a78bfa]/40 focus:outline-none"
@@ -694,6 +763,12 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
           <Dumbbell className="h-3 w-3 shrink-0 text-[#555555]" />
           <span className="flex-1 truncate">{ex.name || t.programs.selectExercise}</span>
           {ex.isCardio && <span className="shrink-0 rounded px-1 text-[9px] font-bold uppercase" style={{ backgroundColor: "rgba(167,139,250,0.15)", color: "#a78bfa" }}>{t.programs.cardio}</span>}
+          {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
+            <UnilateralToggle
+              active={!!ex.isUnilateral}
+              onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
+            />
+          )}
         </button>
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-3.5 w-3.5" /></button>
@@ -719,13 +794,41 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
           </div>
         ) : (
           <>
-            <div>
-              <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">{t.programs.reps}</label>
-              <input type="number" value={rawReps} min={0} max={999} step="1" inputMode="numeric"
-                onChange={e => setRawReps(e.target.value)}
-                onBlur={() => commitNum("reps", rawReps, 999)}
-                className={inputCls} />
-            </div>
+            {ex.isUnilateral ? (
+              <div className="min-w-0">
+                <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">{t.programs.reps}</label>
+                {/* The side travels inside each field (I 10 / D 10) instead of on a
+                    second line of labels: with the labels above, the unilateral
+                    row grew ~14px taller than a bilateral one and its two inputs
+                    dropped out of line with Series and Kg. */}
+                <div className="grid grid-cols-2 gap-1">
+                  <div className="relative min-w-0">
+                    <RepsSideMarker side="left" />
+                    <input type="number" value={rawRepsLeft} min={0} max={999} step="1" inputMode="numeric"
+                      aria-label={`${t.workouts.repsLeft}: ${t.programs.reps}`}
+                      onChange={e => setRawRepsLeft(e.target.value)}
+                      onBlur={() => commitSide("repsLeft", rawRepsLeft)}
+                      className={cn(inputCls, "pl-3 text-center")} />
+                  </div>
+                  <div className="relative min-w-0">
+                    <RepsSideMarker side="right" />
+                    <input type="number" value={rawRepsRight} min={0} max={999} step="1" inputMode="numeric"
+                      aria-label={`${t.workouts.repsRight}: ${t.programs.reps}`}
+                      onChange={e => setRawRepsRight(e.target.value)}
+                      onBlur={() => commitSide("repsRight", rawRepsRight)}
+                      className={cn(inputCls, "pl-3 text-center")} />
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-0.5 flex h-5 items-center text-[9px] text-[#555555]">{t.programs.reps}</label>
+                <input type="number" value={rawReps} min={0} max={999} step="1" inputMode="numeric"
+                  onChange={e => setRawReps(e.target.value)}
+                  onBlur={() => commitNum("reps", rawReps, 999)}
+                  className={inputCls} />
+              </div>
+            )}
             <div>
               <div className="mb-0.5 flex h-5 items-center">
                 <LoadUnitToggle value={ex.weightUnit} onChange={unit => onChange(ex.id, "weightUnit", unit)} />
@@ -802,18 +905,29 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
     setExercises(p => [...p, {
       id, name: "", sets: 3, reps: 10, weight: 0, weightUnit: "kg", notes: "", isCardio: false,
       trackRpe: false, trackRir: false, rpe: null, rir: null,
+      isUnilateral: false, repsLeft: 10, repsRight: 10,
     }])
     setPickerTargetId(id)
   }
-  const updateEx = (id: string, field: keyof BuilderEx, value: string | number | boolean) => setExercises(p => p.map(e => e.id === id
-    ? { ...e, [field]: value, ...(field === "name" ? { exerciseLibraryId: undefined } : {}) }
-    : e))
+  const updateEx = (id: string, field: keyof BuilderEx, value: string | number | boolean) => setExercises(p => p.map(e => {
+    if (e.id !== id) return e
+    // Turning per-side on seeds both sides with the reps the row already had.
+    const seeded = field === "isUnilateral" && value
+      ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps }
+      : {}
+    return {
+      ...e,
+      [field]: value,
+      ...seeded,
+      ...(field === "name" ? { exerciseLibraryId: undefined } : {}),
+    }
+  }))
   const updateEffort = (id: string, patch: EffortPatch) =>
     setExercises(p => p.map(e => e.id === id ? { ...e, ...patch } : e))
   const removeEx = (id: string) => setExercises(p => p.filter(e => e.id !== id))
   const reorder = useExerciseReorder((from, to) => setExercises(p => moveItem(p, from, to)))
 
-  const handlePickEx = ({ name: n, isCardio, exerciseLibraryId }: { name: string; isCardio: boolean; exerciseLibraryId?: number | null }) => {
+  const handlePickEx = ({ name: n, isCardio, isUnilateral, exerciseLibraryId }: { name: string; isCardio: boolean; isUnilateral?: boolean; exerciseLibraryId?: number | null }) => {
     if (!pickerTargetId) return
     // The picker closes itself after a pick, so just fill the row that opened it.
     setExercises(p => p.map(e => e.id === pickerTargetId
@@ -821,6 +935,8 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
           ...e,
           name: n,
           isCardio,
+          isUnilateral: isCardio ? false : (isUnilateral ?? false),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           // A different movement means a different effort target.
           ...(e.name === n ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
@@ -1382,7 +1498,7 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
   workoutDate?: string
   pickerOpen: boolean
   onPickerOpenChange: (open: boolean) => void
-  onAddExercise: (picked: { name: string; isCardio: boolean }) => void
+  onAddExercise: (picked: { name: string; isCardio: boolean; isUnilateral?: boolean }) => void
 }) {
   const { t } = useT()
   const user = getUserInfo()
@@ -1395,8 +1511,33 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
       return { ...ex, restTime, rest_time: restTime }
     }))
 
-  const updateField = (index: number, field: "sets" | "reps" | "targetWeight" | "weightIncrement" | "progressionWeeks", value: number) =>
+  const updateField = (index: number, field: "sets" | "reps" | "reps_left" | "reps_right" | "targetWeight" | "weightIncrement" | "progressionWeeks", value: number) =>
     onChange(exercises.map((ex, i) => i === index ? { ...ex, [field]: value } : ex))
+
+  /**
+   * Flip one day row between bilateral and per-side.
+   *
+   * A plan-day row carries the target the assignment will copy, so turning it
+   * on seeds both sides from the shared reps instead of assigning an empty pair.
+   * Both spellings are written because the assignment payload reads
+   * `is_unilateral` while the builder reads `isUnilateral`.
+   */
+  const updateUnilateral = (index: number) =>
+    onChange(exercises.map((ex, i) => {
+      if (i !== index) return ex
+      const next = !(ex.is_unilateral ?? ex.isUnilateral)
+      return {
+        ...ex,
+        is_unilateral: next ? 1 : 0,
+        isUnilateral: next,
+        ...(next
+          ? {
+              reps_left: ex.reps_left ?? ex.repsLeft ?? ex.reps,
+              reps_right: ex.reps_right ?? ex.repsRight ?? ex.reps,
+            }
+          : {}),
+      }
+    }))
 
   /** Load type is not numeric, so it needs its own setter (it maps to `weight_unit`). */
   const updateLoadUnit = (index: number, weightUnit: LoadUnit) =>
@@ -1456,6 +1597,14 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     <DragHandle index={i} reorder={reorder} className="mt-0.5" />
                     <div className="min-w-0">
                       <p className="truncate text-sm font-bold text-white">{ex.name}</p>
+                      {!(ex.isCardio ?? ex.is_cardio) && suggestsUnilateral(ex) && (
+                        <div className="mt-1">
+                          <UnilateralToggle
+                            active={!!(ex.is_unilateral ?? ex.isUnilateral)}
+                            onToggle={() => updateUnilateral(i)}
+                          />
+                        </div>
+                      )}
                       {trainee && !(ex.isCardio ?? ex.is_cardio) && (
                         <PreviousSessionChips
                           exerciseName={ex.name}
@@ -1481,6 +1630,10 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     // Sets and reps are counts; the target load and the
                     // increment are DECIMAL(10, 2) and must accept 2.5.
                     const whole = field === "sets" || field === "reps"
+                    // A unilateral row prescribes one target per side.
+                    const unilateral = !!(
+                      (ex.is_unilateral ?? ex.isUnilateral) && !(ex.is_cardio ?? ex.isCardio)
+                    )
                     return (
                       <div key={field}>
                         <div className="mb-1 flex h-5 items-center gap-1">
@@ -1515,14 +1668,44 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                             <label className="truncate text-[10px] uppercase text-[#555555]">{label}</label>
                           )}
                         </div>
-                        <NumberField
-                          value={toFiniteNumber(value)}
-                          onChange={next => updateField(i, field, next)}
-                          decimal={!whole}
-                          min={0}
-                          aria-label={field === "weightIncrement" ? t.programs.progressionStep : (label || field)}
-                          className="bg-[#161b22] px-3 py-2 text-sm focus:border-[#a78bfa]/50"
-                        />
+                        {field === "reps" && unilateral ? (
+                          <div className="grid grid-cols-2 gap-1">
+                            <div className="relative min-w-0">
+                              {/* Marker inside the field, so the pair stays one
+                                  line: the labels above it used to make the row
+                                  taller than the bilateral one. */}
+                              <RepsSideMarker side="left" />
+                              <NumberField
+                                value={toFiniteNumber(ex.reps_left ?? ex.repsLeft ?? ex.reps)}
+                                onChange={next => updateField(i, "reps_left", next)}
+                                decimal={false}
+                                min={0}
+                                aria-label={`${t.workouts.repsLeft}: ${t.programs.reps}`}
+                                className="bg-[#161b22] py-2 pl-3 pr-1 text-center text-sm focus:border-[#a78bfa]/50"
+                              />
+                            </div>
+                            <div className="relative min-w-0">
+                              <RepsSideMarker side="right" />
+                              <NumberField
+                                value={toFiniteNumber(ex.reps_right ?? ex.repsRight ?? ex.reps)}
+                                onChange={next => updateField(i, "reps_right", next)}
+                                decimal={false}
+                                min={0}
+                                aria-label={`${t.workouts.repsRight}: ${t.programs.reps}`}
+                                className="bg-[#161b22] py-2 pl-3 pr-1 text-center text-sm focus:border-[#a78bfa]/50"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <NumberField
+                            value={toFiniteNumber(value)}
+                            onChange={next => updateField(i, field, next)}
+                            decimal={!whole}
+                            min={0}
+                            aria-label={field === "weightIncrement" ? t.programs.progressionStep : (label || field)}
+                            className="bg-[#161b22] px-3 py-2 text-sm focus:border-[#a78bfa]/50"
+                          />
+                        )}
                       </div>
                     )
                   })}
@@ -1796,10 +1979,17 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
           // target here is what makes the assigned days ask for RPE/RIR at all.
           const tracksRpe = !!(ex.track_rpe ?? ex.trackRpe ?? 0);
           const tracksRir = !!(ex.track_rir ?? ex.trackRir ?? 0);
+          // Per-side target: a unilateral day row is assigned with its pair, and
+          // `reps` keeps the lower of the two (the legacy column's meaning).
+          const unilateral = !!(ex.is_unilateral ?? ex.isUnilateral) && !(ex.is_cardio || ex.isCardio);
+          const repsLeft = Math.round(ex.reps_left ?? ex.repsLeft ?? ex.reps ?? 0);
+          const repsRight = Math.round(ex.reps_right ?? ex.repsRight ?? ex.reps ?? 0);
 
           return {
             exerciseLibraryId: ex.exerciseLibraryId ?? ex.exercise_library_id ?? null,
-            name: ex.name, sets: ex.sets, reps: ex.reps, targetWeight,
+            name: ex.name, sets: ex.sets,
+            reps: unilateral ? Math.min(repsLeft, repsRight) : ex.reps,
+            targetWeight,
             weightUnit: ex.weightUnit ?? ex.weight_unit ?? "kg", restTime: i > 0 ? (ex.restTime ?? ex.rest_time ?? 60) : 60,
             // Instructions typed here become the trainee's note. Untouched rows
             // are forwarded verbatim so a note written elsewhere (or by the
@@ -1810,6 +2000,9 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
             track_rpe: tracksRpe ? 1 : 0, track_rir: tracksRir ? 1 : 0,
             rpe: tracksRpe ? ex.rpe ?? null : null, rir: tracksRir ? ex.rir ?? null : null,
             is_cardio: (ex.is_cardio || ex.isCardio) ? 1 : 0,
+            is_unilateral: unilateral ? 1 : 0,
+            reps_left: unilateral ? repsLeft : null,
+            reps_right: unilateral ? repsRight : null,
           };
         })
 
@@ -2058,7 +2251,7 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
             workoutDate={startDate}
             pickerOpen={pickerForCustomDay === expandedDay}
             onPickerOpenChange={next => setPickerForCustomDay(next ? expandedDay : null)}
-            onAddExercise={({ name, isCardio }) => {
+            onAddExercise={({ name, isCardio, isUnilateral }) => {
               const newEx: PlanDayExercise = {
                 id: Date.now() + Math.random(),
                 name,
@@ -2067,6 +2260,12 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
                 targetWeight: 0,
                 target_weight: 0,
                 isCardio,
+                // The catalogue flag decides whether the day row starts as a
+                // per-side prescription; the toggle inside the sheet can change it.
+                is_unilateral: !isCardio && isUnilateral ? 1 : 0,
+                isUnilateral: !isCardio && !!isUnilateral,
+                reps_left: !isCardio && isUnilateral ? 10 : null,
+                reps_right: !isCardio && isUnilateral ? 10 : null,
                 weightUnit: "kg",
                 weightIncrement: 0,
                 progressionWeeks: 1,
@@ -2224,6 +2423,12 @@ function FolderDetailView({ program, onBack, onWorkoutCountChange, onRenameFolde
       // it back from here, so dropping it would rebuild the workout unpaired.
       restTime: ex.restTime ?? ex.rest_time,
       is_cardio: (ex.is_cardio ?? ex.isCardio) ? 1 : 0,
+      // Unilateral target: both spellings travel through, the modal's builder
+      // reads `isUnilateral` and the assignment payload reads `is_unilateral`.
+      is_unilateral: (ex.is_unilateral ?? ex.isUnilateral) ? 1 : 0,
+      isUnilateral: !!(ex.is_unilateral ?? ex.isUnilateral),
+      reps_left: ex.reps_left ?? ex.repsLeft ?? null,
+      reps_right: ex.reps_right ?? ex.repsRight ?? null,
       // Effort: the modal's builder reads `trackRpe`/`track_rpe` and the target,
       // so both spellings and the values travel through here.
       track_rpe: (ex.track_rpe ?? ex.trackRpe) ? 1 : 0,
