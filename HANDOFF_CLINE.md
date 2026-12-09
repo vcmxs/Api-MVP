@@ -1607,6 +1607,13 @@ translation key or filename changed, so stored exercise notes and notification p
 → log a set → close → the client's list refetched → *Eliminar* opens the red confirmation and the list loses
 the routine. *Eliminar* is absent on a completed routine.
 
+**Rolled out to production 2026-12-09** (`git push origin main`, `896e465..25d0a9f`); Railway and Vercel
+redeployed on their own and no migration was needed — nothing in the schema, the API surface or the
+translation keys moved. Verified live right after the deploy: `GET /api/v1/version` on
+`api-mvp-production.up.railway.app` answers `build: 25d0a9f…`, and the `/dashboard` chunk served by
+`duplagym.vercel.app` contains `"Clientes"` four times and `"Alumnos"` / `"Trainees"` zero times.
+
+
 
 
 
