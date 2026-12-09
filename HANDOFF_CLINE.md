@@ -1680,6 +1680,38 @@ commit; the `/dashboard` bundle served by `duplagym.vercel.app`
 (`/_next/static/chunks/17vozc3fgg.mz.js`) carries the new size table and `showCloseButton`. No migration
 needed — nothing in the schema, the API surface or the translation keys moved.
 
+## 2026-12-09 — Per-side reps and the Unilateral pill reach production
+
+**What shipped.** `f96485a` (schema + API), `904678a` (web), `3b13130` (docs); `98a8ee4..3b13130` on `main`,
+so Railway and Vercel redeployed on their own. The last change in the batch is the pill rule:
+`UnilateralToggle` is no longer painted on every picked row — `suggestsUnilateral` in
+`frontend/lib/unilateral.ts` decides it, so a bilateral exercise (PRESS BANCA, JALÓN AL PECHO) shows no pill
+while a per-side one (ZANCADA, CURL MARTILLO UNILATERAL) arrives with it already on and can still be
+switched off, because the name test keeps it reachable.
+
+**Migrations, on production and before the push.** The deployed code selects `is_unilateral` on every
+catalog read (`EXERCISE_LIST_COLUMNS`) and every plan read (`resolveExerciseRows`), so the columns had to
+exist; `db.js`/`server.js` add them on boot, but only the migration seeds the catalogue:
+
+- `CONFIRM_PROD_MIGRATION=YES node run-migration-019.js --production --dry-run`, then the real run. Same
+  numbers as staging: `exercise_library` 188 rows flagged by the name heuristic, 245 plan rows backfilled
+  with a symmetric pair, 0 pairless unilateral exercises. The first attempt died on
+  `Connection terminated due to connection timeout` (Railway sleeps when idle) and applied nothing; the
+  retry went through.
+- `CONFIRM_PROD_MIGRATION=YES node run-migration-020.js --production`: 15 names trimmed (5
+  `exercise_library`, 9 `exercises`, 1 `template_exercises`), e.g. `CURL MARTILLO UNILATERAL ` on ids
+  72 / 719 / 990 / 1077 / 1204 / 1216 / 1677 / 4620; nothing left with stray whitespace.
+
+**Verified live.** `GET /api/v1/version` → `{"build":"3b13130…"}`, so Railway is on this commit.
+`GET /api/v1/exercises?search=zancada&limit=3` → 200 with `"is_unilateral":true` on the returned rows (the
+column is new to the payload). `GET /api/v1/exercises/lookup?name=CURL MARTILLO UNILATERAL` → 200, `id 72`,
+name printed trimmed. `https://duplagym.vercel.app` → 200.
+
+**Still to check in the browser** (the web build is green locally — `npx tsc --noEmit` clean, `next build`
+16/16 pages — but no click-through was done here): the pill on a fresh *Nueva rutina* row, the pair in the
+session table (`1 kg × 10/10` under *Anterior*), the chips (`62.5×10/8`), the Progression `LogRow` /
+`BestSetLine`, and that a bilateral row still prints a single number.
+
 
 
 

@@ -211,6 +211,25 @@ https://duplagym.vercel.app`), `/agenda/today` and `/workout-plans/1` `401` (the
 anonymous `200` before), `/notifications` `401`, and `https://duplagym.vercel.app/novedades` `200` with
 the new heading in the served HTML.
 
+### Unilateral per-side targets rollout (2026-12-09)
+
+`f96485a..3b13130` promoted the per-limb prescription and logging work (schema note above). Order matters
+again: the deployed API selects `is_unilateral` on the catalog list and on every plan read, so the columns
+must exist. `server.js` creates them on boot (`pool.createTables()`), but only
+`migrations/019_unilateral_exercises.sql` seeds the catalogue and backfills the plan rows already saved.
+
+1. `CONFIRM_PROD_MIGRATION=YES node run-migration-019.js --production --dry-run`, then the same command
+   without `--dry-run` — 188 `exercise_library` rows flagged by the name heuristic, 245 plan rows
+   backfilled with a symmetric pair, 0 pairless unilateral exercises.
+2. `CONFIRM_PROD_MIGRATION=YES node run-migration-020.js --production` — 15 names trimmed (5
+   `exercise_library`, 9 `exercises`, 1 `template_exercises`), 0 left with stray whitespace.
+3. `git push origin main`; Railway and Vercel redeploy automatically.
+
+Verified on 2026-12-09: `GET /api/v1/version` → `build: 3b13130…`,
+`GET /api/v1/exercises?search=zancada&limit=3` carries `is_unilateral: true`, and
+`GET /api/v1/exercises/lookup?name=CURL MARTILLO UNILATERAL` answers `200` with `id 72` and the trimmed
+name. Mobile needs no change: `reps` / `reps_completed` still hold the lower side (`WEB_TO_MOBILE.md`).
+
 ## Web app (`frontend/`)
 
 - Next.js App Router with TypeScript and React. The exact versions are declared in `frontend/package.json`; styling/UI uses Tailwind CSS and Radix/shadcn-style components.
