@@ -1,6 +1,11 @@
 // models/Workout.js
 const pool = require('../config/database');
 const { normalizeLocale, DEFAULT_LOCALE } = require('../utils/exercise-language');
+const {
+    normalizeUnilateralPrescription,
+    normalizeUnilateralLog,
+    toFlag,
+} = require('../utils/unilateral-reps');
 
 /** Same normalisation as exercise_normalize_name() in SQL. */
 function normalizeExerciseName(value) {
@@ -10,6 +15,20 @@ function normalizeExerciseName(value) {
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, ' ')
         .trim();
+}
+
+/**
+ * `exercises.name` is the key that ties a plan row to its history: the
+ * "previous session" chips and `getProgression` look an exercise up by name.
+ * The picker can hand out a name with a trailing space (the catalog import
+ * shipped five of them), and `'CURL MARTILLO UNILATERAL '` never matches
+ * `'CURL MARTILLO UNILATERAL'`, which silently hides every past set. Trimming
+ * here — the single funnel all insert paths go through — keeps the snapshot
+ * clean; the read side normalises too, so rows written before this stay
+ * readable.
+ */
+function trimExerciseName(value) {
+    return typeof value === 'string' ? value.trim() : value;
 }
 
 function localeOrDefault(locale) {
@@ -46,7 +65,7 @@ async function resolveExerciseRows(client, exercises) {
 
     if (explicitIds.length > 0) {
         const result = await client.query(
-            'SELECT id, name FROM exercise_library WHERE id = ANY($1::int[])',
+            'SELECT id, name, is_unilateral FROM exercise_library WHERE id = ANY($1::int[])',
             [explicitIds]
         );
         for (const row of result.rows) {
@@ -56,7 +75,7 @@ async function resolveExerciseRows(client, exercises) {
 
     if (normalizedNames.length > 0) {
         const result = await client.query(
-            `SELECT id, name, name_norm
+            `SELECT id, name, name_norm, is_unilateral
                FROM exercise_library
               WHERE name_norm = ANY($1::text[])`,
             [normalizedNames]
@@ -69,7 +88,8 @@ async function resolveExerciseRows(client, exercises) {
         }
 
         const translations = await client.query(
-            `SELECT t.exercise_id, t.name AS translated_name, t.name_norm, el.name AS canonical_name
+            `SELECT t.exercise_id, t.name AS translated_name, t.name_norm, el.name AS canonical_name,
+                    el.is_unilateral
                FROM exercise_translations t
                JOIN exercise_library el ON el.id = t.exercise_id
               WHERE t.locale = 'es'
@@ -81,16 +101,28 @@ async function resolveExerciseRows(client, exercises) {
             if (!row.name_norm) continue;
             if (!translationByNorm.has(row.name_norm)) translationByNorm.set(row.name_norm, new Set());
             translationByNorm.get(row.name_norm).add(Number(row.exercise_id));
-            byId.set(Number(row.exercise_id), { id: row.exercise_id, name: row.canonical_name });
+            byId.set(Number(row.exercise_id), {
+                id: row.exercise_id,
+                name: row.canonical_name,
+                is_unilateral: row.is_unilateral,
+            });
         }
     }
 
     return rows.map(ex => {
+        // The builder's own flag wins over the catalog, so the manual
+        // "unilateral" toggle can also turn a catalog default off. Only when the
+        // payload says nothing does the catalog row decide.
+        const withUnilateral = (base, match) => {
+            const explicit = toFlag(base.isUnilateral ?? base.is_unilateral);
+            return { ...base, isUnilateral: explicit ?? match?.is_unilateral ?? false };
+        };
+
         const explicitId = Number(ex.exerciseLibraryId ?? ex.exercise_library_id);
         if (Number.isInteger(explicitId) && explicitId > 0) {
             const match = byId.get(explicitId);
             return match
-                ? { ...ex, name: match.name, exerciseLibraryId: explicitId }
+                ? withUnilateral({ ...ex, name: match.name, exerciseLibraryId: explicitId }, match)
                 : { ...ex, exerciseLibraryId: null };
         }
 
@@ -108,9 +140,9 @@ async function resolveExerciseRows(client, exercises) {
         if (!matchId) return { ...ex, exerciseLibraryId: null };
         const match = byId.get(matchId);
         return match
-            ? { ...ex, name: match.name, exerciseLibraryId: matchId }
+            ? withUnilateral({ ...ex, name: match.name, exerciseLibraryId: matchId }, match)
             : { ...ex, exerciseLibraryId: null };
-    });
+    }).map(row => ({ ...row, name: trimExerciseName(row.name) }));
 }
 
 class Workout {
@@ -142,15 +174,16 @@ class Workout {
 
             // Insert exercises
             const exercisePromises = resolvedExercises.map((ex, index) => {
+                const prescription = normalizeUnilateralPrescription(ex);
                 return client.query(
-                    `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, track_rpe, track_rir, exercise_library_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                    `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, track_rpe, track_rir, exercise_library_id, is_unilateral, reps_left, reps_right)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
            RETURNING *`,
                     [
                         workoutPlan.id,
                         ex.name,
                         ex.sets,
-                        ex.reps,
+                        prescription.reps ?? ex.reps,
                         ex.targetWeight || 0,
                         ex.weightUnit || 'kg',
                         ex.restTime || 60,
@@ -163,7 +196,10 @@ class Workout {
                         ex.targetDuration || ex.target_duration || null,
                         ex.trackRpe || ex.track_rpe || false,
                         ex.trackRir || ex.track_rir || false,
-                        ex.exerciseLibraryId ?? null
+                        ex.exerciseLibraryId ?? null,
+                        prescription.isUnilateral,
+                        prescription.repsLeft,
+                        prescription.repsRight
                     ]
                 );
             });
@@ -223,15 +259,16 @@ class Workout {
 
                 // Insert exercises for this specific plan instance
                 const exercisePromises = resolvedExercises.map((ex, index) => {
+                    const prescription = normalizeUnilateralPrescription(ex);
                     return client.query(
-                        `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, track_rpe, track_rir, exercise_library_id)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                        `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, track_rpe, track_rir, exercise_library_id, is_unilateral, reps_left, reps_right)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
                RETURNING *`,
                         [
                             workoutPlan.id,
                             ex.name,
                             ex.sets,
-                            ex.reps,
+                            prescription.reps ?? ex.reps,
                             ex.targetWeight || 0,
                             ex.weightUnit || 'kg',
                             ex.restTime || 60,
@@ -244,7 +281,10 @@ class Workout {
                             ex.targetDuration || ex.target_duration || null,
                             ex.trackRpe || ex.track_rpe || false,
                             ex.trackRir || ex.track_rir || false,
-                            ex.exerciseLibraryId ?? null
+                            ex.exerciseLibraryId ?? null,
+                            prescription.isUnilateral,
+                            prescription.repsLeft,
+                            prescription.repsRight
                         ]
                     );
                 });
@@ -390,7 +430,7 @@ class Workout {
             }
 
             const existingResult = await client.query(
-                'SELECT id, name, exercise_library_id FROM exercises WHERE workout_plan_id = $1',
+                'SELECT id, name, exercise_library_id, is_unilateral, reps_left, reps_right FROM exercises WHERE workout_plan_id = $1',
                 [planId]
             );
             const existingById = new Map(existingResult.rows.map((row) => [Number(row.id), row]));
@@ -405,15 +445,16 @@ class Workout {
             const resolvedExercises = await resolveExerciseRows(client, exercises);
 
             const insertExercise = async (ex, order) => {
+                const prescription = normalizeUnilateralPrescription(ex);
                 const result = await client.query(
-                    `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, track_rpe, track_rir, exercise_library_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+                    `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, track_rpe, track_rir, exercise_library_id, is_unilateral, reps_left, reps_right)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
            RETURNING *`,
                     [
                         planId,
                         ex.name,
                         ex.sets,
-                        ex.reps,
+                        prescription.reps ?? ex.reps,
                         ex.targetWeight || 0,
                         ex.weightUnit || 'kg',
                         ex.restTime ?? 60,
@@ -426,7 +467,10 @@ class Workout {
                         ex.targetDuration || ex.target_duration || null,
                         ex.trackRpe || ex.track_rpe || false,
                         ex.trackRir || ex.track_rir || false,
-                        ex.exerciseLibraryId ?? null
+                        ex.exerciseLibraryId ?? null,
+                        prescription.isUnilateral,
+                        prescription.repsLeft,
+                        prescription.repsRight
                     ]
                 );
                 return result.rows[0];
@@ -453,6 +497,19 @@ class Workout {
                 }
 
                 let updated = null;
+                // Unilateral rows keep `reps` as the lower side, so a legacy reader
+                // (and `findByIdWithExercises` without the new fields) still gets a
+                // truthful target. The pair itself is written to the two columns.
+                const prescription = normalizeUnilateralPrescription(ex);
+                // A caller that never knew about per-side targets (an older client, or
+                // a route that only forwards names and sets) must not clear a
+                // unilateral row, so the three columns are only written when the
+                // payload actually carried one of the fields.
+                const hasUnilateral = [
+                    'isUnilateral', 'is_unilateral',
+                    'repsLeft', 'reps_left',
+                    'repsRight', 'reps_right',
+                ].some(key => Object.prototype.hasOwnProperty.call(ex, key));
                 if (canUpdate) {
                     // `COALESCE` used to make a target RPE/RIR impossible to clear:
                     // once set, turning tracking off in the builder sent `null` and
@@ -478,13 +535,16 @@ class Workout {
                 target_duration = COALESCE($13, target_duration),
                 track_rpe = COALESCE($14, track_rpe),
                 track_rir = COALESCE($15, track_rir),
-                exercise_library_id = $16
+                exercise_library_id = $16,
+                is_unilateral = CASE WHEN $24 THEN $21 ELSE is_unilateral END,
+                reps_left = CASE WHEN $24 THEN $22 ELSE reps_left END,
+                reps_right = CASE WHEN $24 THEN $23 ELSE reps_right END
             WHERE id = $17 AND workout_plan_id = $18
             RETURNING *`,
                         [
                             ex.name,
                             ex.sets,
-                            ex.reps,
+                            prescription.reps ?? ex.reps,
                             ex.targetWeight || 0,
                             ex.weightUnit || 'kg',
                             ex.restTime ?? 60,
@@ -501,7 +561,11 @@ class Workout {
                             keepId,
                             planId,
                             hasRpe,
-                            hasRir
+                            hasRir,
+                            prescription.isUnilateral,
+                            prescription.repsLeft,
+                            prescription.repsRight,
+                            hasUnilateral
                         ]
                     );
 
@@ -608,15 +672,16 @@ class Workout {
         // Insert new exercises
         const exercisePromises = resolvedExercises.map((ex) => {
             currentOrder++;
+            const prescription = normalizeUnilateralPrescription(ex);
             return pool.query(
-                `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, exercise_library_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                `INSERT INTO exercises (workout_plan_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, rpe, rir, is_cardio, target_distance, target_duration, exercise_library_id, is_unilateral, reps_left, reps_right)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
          RETURNING *`,
                 [
                     planId,
                     ex.name,
                     ex.sets,
-                    ex.reps,
+                    prescription.reps ?? ex.reps,
                     ex.targetWeight || 0,
                     ex.weightUnit || 'kg',
                     ex.restTime || 60,
@@ -627,7 +692,10 @@ class Workout {
                     (ex.isCardio || ex.is_cardio) ? true : false,
                     ex.targetDistance || ex.target_distance || null,
                     ex.targetDuration || ex.target_duration || null,
-                    ex.exerciseLibraryId ?? null
+                    ex.exerciseLibraryId ?? null,
+                    prescription.isUnilateral,
+                    prescription.repsLeft,
+                    prescription.repsRight
                 ]
             );
         });
@@ -724,8 +792,13 @@ class Workout {
                 [exerciseId, logData.setNumber]
             );
 
+            // `reps_completed` is NOT NULL (every legacy reader and the 1RM maths
+            // use it), so a unilateral set writes the pair and takes the lower
+            // side as the count instead of leaving it empty.
+            const counts = normalizeUnilateralLog(logData);
+
             const values = [
-                logData.repsCompleted,
+                counts.repsCompleted,
                 logData.weightUsed,
                 logData.weightUnit || 'kg',
                 logData.notes || '',
@@ -734,7 +807,9 @@ class Workout {
                 logData.distance || null,
                 logData.duration || null,
                 logData.calories || null,
-                logData.completed !== undefined ? logData.completed : true
+                logData.completed !== undefined ? logData.completed : true,
+                counts.repsLeft,
+                counts.repsRight
             ];
 
             let result;
@@ -752,15 +827,17 @@ class Workout {
                             distance = $7,
                             duration = $8,
                             calories = $9,
-                            completed = $10
-                      WHERE id = $11
+                            completed = $10,
+                            reps_left = $11,
+                            reps_right = $12
+                      WHERE id = $13
                       RETURNING *`,
                     [...values, existing.rows[0].id]
                 );
             } else {
                 result = await client.query(
-                    `INSERT INTO exercise_logs (exercise_id, set_number, reps_completed, weight_used, weight_unit, notes, rpe, rir, distance, duration, calories, completed)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    `INSERT INTO exercise_logs (exercise_id, set_number, reps_completed, weight_used, weight_unit, notes, rpe, rir, distance, duration, calories, completed, reps_left, reps_right)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
                      RETURNING *`,
                     [exerciseId, logData.setNumber, ...values]
                 );
@@ -781,14 +858,18 @@ class Workout {
      * Update exercise log
      */
     static async updateExerciseLog(logId, logData) {
+        // A unilateral set edits both sides; `reps_completed` follows the lower
+        // one exactly like `logExerciseSet` wrote it, so an edit and a re-post
+        // of the same set cannot disagree.
+        const counts = normalizeUnilateralLog(logData);
         const result = await pool.query(
             `UPDATE exercise_logs 
-             SET set_number = $1, reps_completed = $2, weight_used = $3, weight_unit = $4, notes = $5, rpe = $6, rir = $7, distance = $8, duration = $9, calories = $10, completed = $11
-             WHERE id = $12
+             SET set_number = $1, reps_completed = $2, weight_used = $3, weight_unit = $4, notes = $5, rpe = $6, rir = $7, distance = $8, duration = $9, calories = $10, completed = $11, reps_left = $12, reps_right = $13
+             WHERE id = $14
              RETURNING *`,
             [
                 logData.setNumber,
-                logData.repsCompleted,
+                counts.repsCompleted,
                 logData.weightUsed,
                 logData.weightUnit || 'kg',
                 logData.notes || '',
@@ -798,6 +879,8 @@ class Workout {
                 logData.duration || null,
                 logData.calories || null,
                 logData.completed !== undefined ? logData.completed : true,
+                counts.repsLeft,
+                counts.repsRight,
                 logId
             ]
         );
@@ -915,6 +998,8 @@ class Workout {
                 el.weight_used, 
                 el.weight_unit,
                 el.reps_completed, 
+                el.reps_left,
+                el.reps_right,
                 el.completed_at,
                 el.set_number,
                 el.rpe,
@@ -934,7 +1019,11 @@ class Workout {
                    AND t.locale = $3
                    AND t.status = 'published'
              WHERE wp.trainee_id = $1 
-               AND (e.name ILIKE $2 OR t.name ILIKE $2)
+               -- Trimmed, case-insensitive comparison on both sides: the catalog
+               -- import shipped names with a trailing space, so a stored
+               -- 'CURL MARTILLO UNILATERAL ' has to match a clean lookup (and
+               -- the other way round) or the whole history disappears.
+               AND (lower(btrim(e.name)) = lower(btrim($2)) OR lower(btrim(t.name)) = lower(btrim($2)))
              ORDER BY el.completed_at ASC, wp.scheduled_date ASC, el.set_number ASC`,
             [userId, exerciseName, localeOrDefault(locale)]
         );
@@ -947,7 +1036,9 @@ class Workout {
      */
     static async getUniqueExercises(userId, locale = DEFAULT_LOCALE) {
         const result = await pool.query(
-            `SELECT DISTINCT COALESCE(t.name, e.name) AS name
+            // `btrim` collapses the trailing-space duplicates the catalog import
+            // left behind, so the picker lists one clean entry per exercise.
+            `SELECT DISTINCT btrim(COALESCE(t.name, e.name)) AS name
              FROM exercises e
              JOIN workout_plans wp ON e.workout_plan_id = wp.id
              LEFT JOIN exercise_translations t

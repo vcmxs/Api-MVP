@@ -403,6 +403,31 @@ const createTables = async () => {
         ON exercises (exercise_library_id)
     `);
 
+    // Unilateral (per-limb) prescriptions — migrations/019_unilateral_exercises.sql.
+    // `reps` / `reps_completed` stay NOT NULL and hold the lower of the two sides,
+    // so a database created here and one upgraded by the migration agree.
+    await client.query(`
+      ALTER TABLE exercise_library ADD COLUMN IF NOT EXISTS is_unilateral BOOLEAN NOT NULL DEFAULT FALSE
+    `);
+    await client.query(`
+      ALTER TABLE exercises ADD COLUMN IF NOT EXISTS is_unilateral BOOLEAN NOT NULL DEFAULT FALSE
+    `);
+    await client.query(`ALTER TABLE exercises ADD COLUMN IF NOT EXISTS reps_left INTEGER`);
+    await client.query(`ALTER TABLE exercises ADD COLUMN IF NOT EXISTS reps_right INTEGER`);
+    await client.query(`ALTER TABLE exercise_logs ADD COLUMN IF NOT EXISTS reps_left INTEGER`);
+    await client.query(`ALTER TABLE exercise_logs ADD COLUMN IF NOT EXISTS reps_right INTEGER`);
+    await client.query(`
+      DO $$
+      BEGIN
+        IF to_regclass('public.template_exercises') IS NOT NULL THEN
+          ALTER TABLE template_exercises
+            ADD COLUMN IF NOT EXISTS is_unilateral BOOLEAN NOT NULL DEFAULT FALSE;
+          ALTER TABLE template_exercises ADD COLUMN IF NOT EXISTS reps_left INTEGER;
+          ALTER TABLE template_exercises ADD COLUMN IF NOT EXISTS reps_right INTEGER;
+        END IF;
+      END $$
+    `);
+
     // Workout Templates table
     await client.query(`
       CREATE TABLE IF NOT EXISTS workout_templates (

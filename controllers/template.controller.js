@@ -1,5 +1,6 @@
 // controllers/template.controller.js
 const pool = require('../db');
+const { normalizeUnilateralPrescription } = require('../utils/unilateral-reps');
 
 /**
  * Create a new workout template
@@ -29,15 +30,16 @@ exports.createTemplate = async (req, res) => {
         // 2. Insert Exercises
         for (let i = 0; i < exercises.length; i++) {
             const ex = exercises[i];
+            const prescription = normalizeUnilateralPrescription(ex);
             await client.query(
                 `INSERT INTO template_exercises 
-                (template_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, is_cardio, track_rpe, track_rir, rpe, rir, target_distance, target_duration)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+                (template_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, is_cardio, track_rpe, track_rir, rpe, rir, target_distance, target_duration, is_unilateral, reps_left, reps_right)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
                 [
                     template.id,
                     ex.name,
                     ex.sets || 3,
-                    ex.reps || 10,
+                    prescription.reps ?? ex.reps ?? 10,
                     ex.targetWeight || 0,
                     ex.weightUnit || 'kg',
                     ex.restTime || 60,
@@ -49,7 +51,10 @@ exports.createTemplate = async (req, res) => {
                     ex.rpe || null,
                     ex.rir || null,
                     ex.targetDistance || null,
-                    ex.targetDuration || null
+                    ex.targetDuration || null,
+                    prescription.isUnilateral,
+                    prescription.repsLeft,
+                    prescription.repsRight
                 ]
             );
         }
@@ -148,15 +153,16 @@ exports.updateTemplate = async (req, res) => {
 
         for (let i = 0; i < exercises.length; i++) {
             const ex = exercises[i];
+            const prescription = normalizeUnilateralPrescription(ex);
             await client.query(
                 `INSERT INTO template_exercises 
-                (template_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, is_cardio, track_rpe, track_rir, rpe, rir, target_distance, target_duration)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+                (template_id, name, sets, reps, target_weight, weight_unit, rest_time, notes, exercise_order, is_cardio, track_rpe, track_rir, rpe, rir, target_distance, target_duration, is_unilateral, reps_left, reps_right)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
                 [
                     template.id,
                     ex.name,
                     ex.sets || 3,
-                    ex.reps || 10,
+                    prescription.reps ?? ex.reps ?? 10,
                     ex.targetWeight || 0,
                     ex.weightUnit || 'kg',
                     ex.restTime || 60,
@@ -168,7 +174,10 @@ exports.updateTemplate = async (req, res) => {
                     ex.rpe || null,
                     ex.rir || null,
                     ex.targetDistance || null,
-                    ex.targetDuration || null
+                    ex.targetDuration || null,
+                    prescription.isUnilateral,
+                    prescription.repsLeft,
+                    prescription.repsRight
                 ]
             );
         }

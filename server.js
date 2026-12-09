@@ -239,7 +239,7 @@ const EXERCISE_LIST_COLUMNS = `
   COALESCE(t.name, el.name) AS name,
   el.name AS name_canonical,
   el.muscle_category, el.body_part, el.target_muscle, el.muscle_group, el.equipment,
-  el.source, el.dataset_id, el.gif_file, el.thumb_file
+  el.source, el.dataset_id, el.gif_file, el.thumb_file, el.is_unilateral
 `;
 
 /** Same normalization as utils/exercise-search.js and frontend/lib/exercise-media.ts. */

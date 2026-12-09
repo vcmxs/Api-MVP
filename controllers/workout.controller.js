@@ -107,6 +107,9 @@ exports.createWorkoutPlan = async (req, res) => {
                 trackRpe: ex.track_rpe,
                 trackRir: ex.track_rir,
                 isCardio: ex.is_cardio,
+                isUnilateral: ex.is_unilateral ?? false,
+                repsLeft: ex.reps_left ?? null,
+                repsRight: ex.reps_right ?? null,
                 targetDistance: ex.target_distance,
                 targetDuration: ex.target_duration
             }))
@@ -221,6 +224,8 @@ exports.getSharedSessionById = async (req, res) => {
                         exerciseId: log.exercise_id,
                         setNumber: log.set_number,
                         repsCompleted: log.reps_completed,
+                        repsLeft: log.reps_left ?? null,
+                        repsRight: log.reps_right ?? null,
                         weightUsed: parseFloat(log.weight_used),
                         weightUnit: log.weight_unit,
                         notes: log.notes,
@@ -264,6 +269,9 @@ exports.getSharedSessionById = async (req, res) => {
                         trackRpe: ex.track_rpe !== undefined ? ex.track_rpe : (ex.rpe != null),
                         trackRir: ex.track_rir !== undefined ? ex.track_rir : (ex.rir != null),
                         isCardio: ex.is_cardio,
+                        isUnilateral: ex.is_unilateral ?? false,
+                        repsLeft: ex.reps_left ?? null,
+                        repsRight: ex.reps_right ?? null,
                         targetDistance: parseFloat(ex.target_distance),
                         targetDuration: parseFloat(ex.target_duration),
                         logs: ex.logs
@@ -344,6 +352,9 @@ exports.getWorkoutPlanById = async (req, res) => {
                 trackRpe: ex.track_rpe !== undefined ? ex.track_rpe : (ex.rpe != null),
                 trackRir: ex.track_rir !== undefined ? ex.track_rir : (ex.rir != null),
                 isCardio: ex.is_cardio,
+                isUnilateral: ex.is_unilateral ?? false,
+                repsLeft: ex.reps_left ?? null,
+                repsRight: ex.reps_right ?? null,
                 targetDistance: ex.target_distance,
                 targetDuration: ex.target_duration,
                 logs: allLogs
@@ -353,6 +364,8 @@ exports.getWorkoutPlanById = async (req, res) => {
                         exerciseId: log.exercise_id,
                         setNumber: log.set_number,
                         repsCompleted: log.reps_completed,
+                        repsLeft: log.reps_left ?? null,
+                        repsRight: log.reps_right ?? null,
                         weightUsed: parseFloat(log.weight_used),
                         weightUnit: log.weight_unit,
                         notes: log.notes,
@@ -413,6 +426,9 @@ exports.getTraineeWorkoutPlans = async (req, res) => {
                         trackRpe: ex.track_rpe !== undefined ? ex.track_rpe : (ex.rpe != null),
                         trackRir: ex.track_rir !== undefined ? ex.track_rir : (ex.rir != null),
                         isCardio: ex.is_cardio,
+                        isUnilateral: ex.is_unilateral ?? false,
+                        repsLeft: ex.reps_left ?? null,
+                        repsRight: ex.reps_right ?? null,
                         targetDistance: ex.target_distance,
                         targetDuration: ex.target_duration
                     }))
@@ -504,6 +520,9 @@ exports.updateWorkoutPlan = async (req, res) => {
                         trackRpe: ex.track_rpe,
                         trackRir: ex.track_rir,
                         isCardio: ex.is_cardio,
+                        isUnilateral: ex.is_unilateral ?? false,
+                        repsLeft: ex.reps_left ?? null,
+                        repsRight: ex.reps_right ?? null,
                         targetDistance: ex.target_distance,
                         targetDuration: ex.target_duration
                     }))
@@ -735,7 +754,7 @@ exports.logExerciseSet = async (req, res) => {
     try {
         // `rir` may carry the failure sentinel (-1): the INTEGER column stores
         // it as-is and returns it unchanged, so it is forwarded without clamping.
-        const { setNumber, repsCompleted, weightUsed, weightUnit, notes, rpe, rir, distance, duration, calories, completed } = req.body;
+        const { setNumber, repsCompleted, repsLeft, repsRight, weightUsed, weightUnit, notes, rpe, rir, distance, duration, calories, completed } = req.body;
         const { workoutPlanId, exerciseId } = req.params;
 
         // The set number is the identity of the row (one log per exercise+set),
@@ -754,6 +773,8 @@ exports.logExerciseSet = async (req, res) => {
         const log = await Workout.logExerciseSet(workoutPlanId, exerciseId, {
             setNumber: setNumberValue,
             repsCompleted,
+            repsLeft,
+            repsRight,
             weightUsed,
             weightUnit,
             notes,
@@ -771,6 +792,8 @@ exports.logExerciseSet = async (req, res) => {
             exerciseId: log.exercise_id.toString(),
             setNumber: log.set_number,
             repsCompleted: log.reps_completed,
+            repsLeft: log.reps_left ?? null,
+            repsRight: log.reps_right ?? null,
             weightUsed: parseFloat(log.weight_used),
             weightUnit: log.weight_unit,
             notes: log.notes,
@@ -810,6 +833,8 @@ exports.logExerciseSet = async (req, res) => {
                             exerciseId: log.exercise_id.toString(),
                             setNumber: log.set_number,
                             repsCompleted: log.reps_completed,
+                            repsLeft: log.reps_left ?? null,
+                            repsRight: log.reps_right ?? null,
                             weightUsed: parseFloat(log.weight_used),
                             completed: log.completed
                         });
@@ -845,12 +870,14 @@ exports.updateExerciseLog = async (req, res) => {
     try {
         if (!(await assertLogInPlan(req, res))) return;
 
-        const { setNumber, repsCompleted, weightUsed, weightUnit, notes, rpe, rir, distance, duration, calories, completed } = req.body;
+        const { setNumber, repsCompleted, repsLeft, repsRight, weightUsed, weightUnit, notes, rpe, rir, distance, duration, calories, completed } = req.body;
         const { logId } = req.params;
 
         const log = await Workout.updateExerciseLog(logId, {
             setNumber,
             repsCompleted,
+            repsLeft,
+            repsRight,
             weightUsed,
             weightUnit,
             notes,
@@ -870,6 +897,8 @@ exports.updateExerciseLog = async (req, res) => {
             id: log.id.toString(),
             setNumber: log.set_number,
             repsCompleted: log.reps_completed,
+            repsLeft: log.reps_left ?? null,
+            repsRight: log.reps_right ?? null,
             weightUsed: parseFloat(log.weight_used),
             weightUnit: log.weight_unit,
             notes: log.notes,
@@ -913,6 +942,8 @@ exports.updateExerciseLog = async (req, res) => {
                             exerciseId: log.exercise_id.toString(),
                             setNumber: log.set_number,
                             repsCompleted: log.reps_completed,
+                            repsLeft: log.reps_left ?? null,
+                            repsRight: log.reps_right ?? null,
                             weightUsed: parseFloat(log.weight_used),
                             completed: log.completed
                         });
@@ -944,6 +975,8 @@ exports.getExerciseLogs = async (req, res) => {
                 id: log.id.toString(),
                 setNumber: log.set_number,
                 repsCompleted: log.reps_completed,
+                repsLeft: log.reps_left ?? null,
+                repsRight: log.reps_right ?? null,
                 weightUsed: parseFloat(log.weight_used),
                 weightUnit: log.weight_unit,
                 notes: log.notes,
@@ -1018,6 +1051,8 @@ exports.getProgression = async (req, res) => {
                 weight,
                 weightUnit,
                 reps: log.reps_completed,
+                repsLeft: log.reps_left ?? null,
+                repsRight: log.reps_right ?? null,
                 setNumber: log.set_number,
                 rpe: log.rpe,
                 rir: log.rir,

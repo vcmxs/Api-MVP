@@ -14,6 +14,8 @@
         "db:migrate-016": "node run-migration-016.js",
         "db:migrate-017": "node run-migration-017.js",
         "db:migrate-018": "node run-migration-018.js",
+        "db:migrate-019": "node run-migration-019.js",
+        "db:migrate-020": "node run-migration-020.js",
         "db:verify-018": "node verify_018.js",
         "test:admin-flow": "node test_admin_flow.js",
         "test:admin-flow:prod": "node test_admin_flow.js --production",
