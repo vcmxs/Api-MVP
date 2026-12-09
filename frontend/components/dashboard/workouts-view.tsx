@@ -453,7 +453,7 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
   onRefresh: () => void
   /** The exercise's previous session: the load, effort and popup of this set. */
   previous?: PreviousSession
-  /** Viewer is not the trainee this session belongs to (or it is completed). */
+  /** The viewer cannot write this session (not its trainee and not a coach). */
   readOnly?: boolean
 }) {
   const isDone = !!(log?.completed || log?.is_completed)
@@ -586,9 +586,10 @@ function SetLogRow({ setNumber, log, exercise, workoutId, onRefresh, previous, r
     }
   }
 
-  // Spectator row: a coach (or admin) reviewing a trainee's session sees the
-  // logged values but no inputs and no actions. The API rejects the writes
-  // anyway — this only keeps the UI from offering them.
+  // Spectator row: an admin — the only role that can read a plan it is neither
+  // the trainee nor the coach of — sees the logged values but no inputs and no
+  // actions. The API rejects the writes anyway (`requireSessionWriter`); this
+  // only keeps the UI from offering them.
   if (readOnly) {
     const roWeight = log?.weight_used ?? log?.weightUsed
     const roReps = log?.reps_completed ?? log?.repsCompleted
@@ -1165,6 +1166,16 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   const handleComplete = async () => {
     if (!workout || !rawDetail) return
 
+    // Completing somebody else's session writes the whole log under their name
+    // and tells them about it, so the coach confirms first. The free-text banner
+    // at the top of the sheet can be scrolled away; this cannot.
+    if (!isSessionOwner) {
+      const confirmed = window.confirm(
+        t.workouts.confirmCompleteForTrainee.replace("{name}", String(ownerName ?? ""))
+      )
+      if (!confirmed) return
+    }
+
     // Count incomplete sets across all exercises. One ticked set counts once,
     // however many duplicate log rows it left behind, and extra sets beyond the
     // prescription never push the count past what the plan asked for.
@@ -1218,8 +1229,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
       : null
   const headerName = rawDetail?.name || workout.name || ""
   const headerDescription = rawDetail ? rawDetail.description : workout.description
-  // Executing a session is owner-only — the same rule the API enforces on the
-  // start/complete/log routes. Mirrors `sessionOwnerId()` in
+  // Whose session this is. Mirrors `sessionOwnerId()` in
   // middleware/plan-access.js: the trainee the plan belongs to, falling back to
   // `coach_id` for plans created before `trainee_id` existed (a coach's own
   // routine stores trainee_id = coach.id anyway). A coach reaches this sheet
@@ -1231,6 +1241,13 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
     rawDetail?.coach_id ??
     workout.ownerId
   const isSessionOwner = sessionOwnerId != null && me?.id != null && String(sessionOwnerId) === String(me.id)
+  // Who may write the session: its trainee, or a coach. Mirrors
+  // `isSessionWriter()` in middleware/plan-access.js. The coach reaches this
+  // sheet from the agenda, the routine list or a notification, so the check
+  // lives here instead of in the callers. A completed session stays writable:
+  // sets get mistyped and a session can be filled in after the fact — only
+  // deleting the plan is closed (the API answers 409 there).
+  const canWriteSession = !loading && !loadFailed && (isSessionOwner || me?.role === "coach")
   // Whose routine is open. The detail carries the names — a coach opening a
   // trainee's session from the agenda or a notification only has the plan id —
   // and the agenda row already knows `traineeName`, so it stands in until the
@@ -1245,7 +1262,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   const ownerLabel = isSessionOwner ? t.workouts.yourRoutine : null
   // While the plan is loading `rawDetail` is unknown, so the button stays hidden
   // rather than flashing for a coach and then disappearing.
-  const showCompleteButton = !loading && !loadFailed && !isCompleted && isSessionOwner
+  const showCompleteButton = !loading && !loadFailed && !isCompleted && canWriteSession
   // Single source for the log rows / exercise history below.
   const workoutDateISO = getLocalISOString(headerDate ?? new Date())
   const exercises = (rawDetail?.exercises ?? [])
@@ -1258,12 +1275,14 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // so their `exercise_logs` survive and adding an exercise no longer erases
   // what the trainee already logged. Only removals — and set counts below the
   // logged sets — cost data, and the editor warns about those at save time using
-  // the `logs` it receives. Completed sessions stay locked on both sides
-  // (`loadWorkoutPlan({ blockCompleted: true })`).
+  // the `logs` it receives.
+  // A completed session is editable again (the route no longer returns 409), but
+  // it is history: the button asks first (`confirmEditCompleted`) because
+  // dropping an exercise still drops the sets logged under it.
   // The list is deliberately not part of the check: an empty routine still has to
   // accept its first exercise.
   const canEditWorkout =
-    !loading && !loadFailed && !isCompleted &&
+    !loading && !loadFailed &&
     (me?.role === "coach" || isSessionOwner)
   // The plan handed to the editor. Only its name/description/date travel back
   // unchanged — this sheet retunes the prescription, it does not rename the
@@ -1353,7 +1372,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
           <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:gap-3 sm:px-6">
             <span className="rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider" style={{ backgroundColor: sc.bg, color: sc.color }}>{t.workouts[sc.labelKey]}</span>
             {workout.isCoOp && <span className="rounded px-2 py-1 text-[10px] font-bold uppercase" style={{ backgroundColor: "rgba(255,68,68,0.12)", color: "#ff4444" }}>{t.workouts.coOp}</span>}
-            {!loading && !loadFailed && !isSessionOwner && (
+            {!loading && !loadFailed && !canWriteSession && (
               <span
                 className="flex items-center gap-1 rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888]"
                 title={t.workouts.viewOnlyHint}
@@ -1367,7 +1386,12 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
             {canEditWorkout && !editing && (
               <button
                 type="button"
-                onClick={() => setEditing(true)}
+                onClick={() => {
+                  // Completed sessions can be corrected, but the prescription is
+                  // part of what was recorded: ask before opening the editor.
+                  if (isCompleted && !window.confirm(t.workouts.confirmEditCompleted)) return
+                  setEditing(true)
+                }}
                 title={t.workouts.editWorkoutTitle}
                 className="ml-auto flex items-center gap-1.5 rounded-full border border-white/[0.12] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]"
               >
@@ -1376,6 +1400,14 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
               </button>
             )}
           </div>
+          {/* A coach writing a trainee's session: say it plainly, once, above the
+              content, so the numbers below are never read as the coach's own. */}
+          {!isSessionOwner && canWriteSession && (
+            <p className="flex items-start gap-2 border-t border-white/[0.04] bg-[#ffd700]/[0.06] px-4 py-2.5 text-[11px] leading-snug text-[#ffd700] sm:px-6">
+              <Users className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t.workouts.loggingForTrainee.replace("{name}", String(ownerName ?? ""))}</span>
+            </p>
+          )}
           {headerDescription && <p className="border-t border-white/[0.04] px-4 py-3 text-sm text-[#888888] sm:px-6">{headerDescription}</p>}
 
           <div className="px-4 py-4 sm:px-6">
@@ -1446,7 +1478,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                         coachId={rawDetail?.coach_id ?? rawDetail?.coachId}
                         traineeId={rawDetail?.trainee_id ?? rawDetail?.traineeId}
                         onRefresh={() => fetchDetail(workout.id, true)}
-                        readOnly={!isSessionOwner || isCompleted}
+                        readOnly={!canWriteSession}
                       />
                     )
                   } else {
@@ -1460,7 +1492,7 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                         coachId={rawDetail?.coach_id ?? rawDetail?.coachId}
                         traineeId={rawDetail?.trainee_id ?? rawDetail?.traineeId}
                         onRefresh={() => fetchDetail(workout.id, true)}
-                        readOnly={!isSessionOwner || isCompleted}
+                        readOnly={!canWriteSession}
                       />
                     )
                   }
@@ -1473,7 +1505,8 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
 
         {/* Floating footer: the wrapper ignores pointer events so the content
             behind the blur stays scrollable; only the button is interactive.
-            Owner-only — a coach reviewing a trainee's session gets no action. */}
+            Trainee *and* coach — a coach completes a session the trainee could
+            not run, and `handleComplete` asks first. */}
         {showCompleteButton && !editing && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
             <div
@@ -1496,7 +1529,11 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                 className="pointer-events-auto flex w-full items-center justify-center gap-2 rounded-xl bg-[#00ff88] py-3 font-bold text-black shadow-lg shadow-black/40 transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {completing ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                {completing ? t.common.saving : t.workouts.completeWorkout}
+                {completing
+                  ? t.common.saving
+                  : isSessionOwner
+                    ? t.workouts.completeWorkout
+                    : t.workouts.completeForTrainee.replace("{name}", String(ownerName ?? ""))}
               </button>
             </div>
           </div>

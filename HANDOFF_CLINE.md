@@ -1361,6 +1361,126 @@ duplicate rows already in the database need no cleanup — they collapse into on
 next post of that set updates the newest of them.
 
 
+## Session corrections and coach-filled sessions (2026-12-09)
+
+**Reported.** Two asks with the same root: a finished session could not be corrected (a mistyped load
+or rep stayed wrong forever), and a trainee who cannot use the app during the session — no phone at
+the gym, an injury halfway, a workout done on paper — left the coach with no way to fill the day in.
+The coach could already *see* everything but not touch it, because two independent locks said so:
+
+- `middleware/plan-access.js` answered **409** to every write on `status = completed`
+  (`loadWorkoutPlan({ blockCompleted: true })` on the two `PUT /:id` routes, `DELETE /:id`, the three
+  exercise routes and the three log routes) and **403** to everyone but the trainee
+  (`requireSessionOwner()` on `start`, `complete`, and `POST`/`PUT`/`DELETE` of the logs).
+- The web repeated both rules: `canEditWorkout` excluded `isCompleted`, `readOnly={!isSessionOwner ||
+  isCompleted}` was passed to both set sections, `showCompleteButton` required `isSessionOwner`, and
+  `trainee-detail.tsx` swapped its Edit/Delete buttons for a static "Completed workouts can't be
+  edited or deleted" chip.
+
+**This reverses an earlier decision on purpose.** The 2026-11-30 note *"Completed sessions are
+history: no edits, no deletions"* (see *Coach read-only session* above) was about not fabricating
+training volume. The new rule keeps that concern and drops the freeze: the trainee **and their coach**
+may correct a session, nobody else, and deleting a completed plan is still refused (erasing a session
+is not the same as correcting it). The trust boundary is now "who has a relationship with this plan"
+— exactly the accounts `loadWorkoutPlan` already admits — instead of "who trained it".
+
+**Backend.**
+
+- `middleware/plan-access.js`: new `isSessionWriter(plan, user)` — the session owner (unchanged
+  `isSessionOwner`), or a `coach` that `canAccessPlan` accepts or that `isLinkedCoach` links to the
+  trainee. Admins are deliberately **not** included: they have no relationship with the trainee, and
+  `loadWorkoutPlan` still lets them read. `requireSessionWriter()` is the async middleware wrapper
+  (500 on a DB error, 403 with "Only the trainee this session belongs to or their coach can log sets
+  or complete it"). `requireSessionOwner()` is kept and still exported for any route that must stay
+  owner-only, but no workout route uses it.
+- `routes/workout.routes.js`: `blockCompleted` removed from both `PUT /:id`, the three exercise routes
+  and the three log routes; **kept on `DELETE /:workoutPlanId`**, which is now the only 409 on a
+  completed session. `requireSessionWriter()` replaces `requireSessionOwner()` on `start`, `complete`
+  and the three log routes. The header comment now describes both halves.
+- `controllers/workout.controller.js`: `notifyCoachOnCompletion()` became
+  `notifyOnCompletion(workoutId, actor)`. `completeWorkout` passes `req.user`, and the helper picks the
+  recipient from who acted: a coach completing a trainee's session notifies the **trainee** with the
+  new type `workout_completed_by_coach`; the trainee (or any call without an actor) notifies the coach
+  with the existing `workout_completed`; a coach's own routine (`trainee_id = coach_id`) notifies
+  nobody. Names come from one `SELECT id, name FROM users WHERE id = ANY(...)` instead of a second
+  query for the trainee.
+- `services/notificationI18n.js`: `workoutCompletedByCoachTitle` / `...Body` / `...BodyNamed` /
+  `...BodyAnon` in `en` and `es` ("{name} filled in your workout: {workoutName}" / "{name} rellenó tu
+  rutina: {workoutName}") plus the `workout_completed_by_coach` case.
+
+**Web — the session sheet (`frontend/components/dashboard/workouts-view.tsx`).**
+
+- `canWriteSession = !loading && !loadFailed && (isSessionOwner || me?.role === "coach")` mirrors
+  `isSessionWriter()`. The sheet is only reachable through `GET /workout-plans/:id`, which
+  `loadWorkoutPlan` already vetted, so a coach who gets here is the plan's coach or a linked one.
+- `readOnly={!canWriteSession}` on both `ExerciseSetSection` and `SupersetSection`, and
+  `showCompleteButton` now keys on it instead of `isSessionOwner`. The *View only* chip renders only
+  when `!canWriteSession` (i.e. an admin), and `workouts.viewOnlyHint` now mentions the coach.
+- `canEditWorkout` no longer excludes `isCompleted`. The Edit button is therefore visible on a
+  finished session and asks first (`workouts.confirmEditCompleted`), because dropping an exercise
+  still drops the sets logged under it.
+- `handleComplete` asks `workouts.confirmCompleteForTrainee` whenever `!isSessionOwner` (before the
+  existing "N sets unlogged" question), and the footer button reads `workouts.completeForTrainee`
+  ("Completar por {name}") in that case.
+- A yellow banner under the status chips (`workouts.loggingForTrainee`, `Users` icon) states that the
+  numbers being entered are the trainee's, not the coach's, for the whole time the sheet is open.
+- Cardio rows are untouched: they were read-only before this change and still are, in both views.
+
+**Web — the coach's trainee detail (`frontend/components/dashboard/trainee-detail.tsx`).**
+
+- The `completedLocked` chip is gone (`traineeDetail.completedLocked` deleted from both locales). Edit
+  is always offered and confirms on a completed session; Delete is hidden once the routine is
+  completed, because the API refuses it with 409.
+- New *Log sets* / *Registrar series* button (`traineeDetail.logSets`) in the routine header opens
+  `WorkoutDetailSheet` — the same sheet the trainee logs in — so the coach gets the canonical set
+  rows, *Anterior* column, effort pickers and Complete button instead of a second read-only renderer.
+  `toSessionWorkout()` adapts the trainee's `ApiWorkout` to `DisplayWorkout` with the **trainee** as
+  `ownerId`/`ownerName`, and `onWorkoutUpdated` refreshes both the open plan and the list behind it.
+  Both sheets are Radix dialogs, so the nested layer stacks correctly (this is why the earlier
+  delete-confirmation had to become a `Dialog`, see the comment above it).
+- `trainee-detail`'s own set tables stay read-only: they are the review surface, the session sheet is
+  the logging surface. The header row now wraps (`flex-wrap`) to fit the extra button.
+
+**Locales.** `workouts`: `completeForTrainee`, `confirmCompleteForTrainee`, `loggingForTrainee`,
+`confirmEditCompleted`, rewritten `viewOnlyHint`. `traineeDetail`: `logSets` replaces `completedLocked`.
+`notificationsView`: `workoutCompletedByCoachTitle`, `...BodyWithWorkout`, `...BodyNamed`,
+`...BodyAnon`. `frontend/lib/notifications.ts` and `frontend/lib/notification-target.ts` learn the new
+type (formatted copy + clicking it opens the plan, like `workout_completed`).
+
+**No migration.** `workout_plans`, `exercises` and `exercise_logs` are unchanged; the notification type
+is a plain string in an existing column. Nothing records *who* logged a set — that was explicitly out
+of scope, so the notification is the only trace of a coach-filled session.
+
+**Validation run.** `node --check` clean on the four backend files. A throwaway script stubbed
+`config/database` and asserted the permission matrix: owner trainee ✔, plan's coach ✔, linked coach ✔,
+unrelated coach ✘, another trainee ✘, admin ✘, anonymous ✘, and a coach's own routine counts as their
+session. A second throwaway script required the real router (loads, no import cycle) and rendered
+`workout_completed_by_coach` through `services/notificationI18n.js` in `en` and `es`. `cd frontend &&
+npx tsc --noEmit` clean, and `npm run build` (Next 16.2.0, Turbopack) compiled in 9.2 s, type-checked
+in 12.2 s and prerendered all 16 routes. ESLint is still not installed in this repo. The Railway
+database was not reachable from this machine (password auth failed for `postgres`), so the HTTP-level
+matrix below is browser QA, not a scripted run.
+
+**Pending browser QA (two accounts).** As the trainee: edit the prescription of a completed session
+(confirm appears), tick/un-tick a set on it, re-log a set with a corrected load. As the coach: open a
+completed session from *Rutinas* (no *View only* chip, yellow banner), fill every set in, press
+*Completar por {name}* (confirm, then `COMPLETADA`), and check the trainee receives the *Rutina Rellena*
+notification while the coach receives none. As an unrelated coach: 403 on the log route. `DELETE` of a
+completed plan still 409s. Repeat from the trainee detail's *Registrar series* button (the nested sheet
+closes back to the routine and the list status updates).
+
+**Known limitation (accepted).** A set re-logged on an old session sets `exercise_logs.completed_at =
+NOW()` (`models/Workout.js#logExerciseSet`), so Progresión dates that set today while the *Anterior*
+block groups by `scheduledDate`. Correcting a month-old session therefore lands in today's chart point.
+Fixing it means writing `completed_at` from the plan's `scheduled_date`, which would also change what
+the trainee gets when logging late — deliberately not done here.
+
+**Mobile follow-up.** Recorded in `WEB_TO_MOBILE.md` (2026-12-09): drop the completed/read-only and
+owner-only assumptions in `WorkoutDetailScreen.js`, and render the new notification type.
+
+**Deploy.** Push to `main` redeploys Railway and Vercel as usual; nothing to migrate.
+
+
 
 
 

@@ -81,6 +81,18 @@ export function formatNotification(n: RawNotification, t?: any): Formatted {
           : dict("A trainee completed a workout", "workoutCompletedBodyAnon")
       break
 
+    // The coach typed the session in for the trainee (a trainee that cannot use
+    // the app mid-workout, a session done on paper). Same params as above, other
+    // side of the relationship and other wording: the trainee is the reader.
+    case "workout_completed_by_coach":
+      title = dict("Workout Filled In", "workoutCompletedByCoachTitle")
+      body = params.name && params.workoutName
+        ? fill(dict("{name} filled in your workout: {workoutName}", "workoutCompletedByCoachBodyWithWorkout"), params)
+        : params.name
+          ? fill(dict("{name} filled in a workout for you", "workoutCompletedByCoachBodyNamed"), params)
+          : dict("Your coach filled in a workout for you", "workoutCompletedByCoachBodyAnon")
+      break
+
     case "workout_assigned": {
       // Co-Op sessions share the type: `kind` is explicit for new rows and
       // legacy rows are detected by their English title.

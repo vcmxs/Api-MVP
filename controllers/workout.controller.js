@@ -580,8 +580,8 @@ exports.completeWorkout = async (req, res) => {
             completedAt: workout.completed_at
         });
 
-        // Notify Coach
-        await notifyCoachOnCompletion(req.params.workoutPlanId);
+        // Notify the other side of the session (see `notifyOnCompletion`).
+        await notifyOnCompletion(req.params.workoutPlanId, req.user);
     } catch (err) {
         console.error('Complete workout error:', err);
         res.status(500).json({ error: 'Internal Server Error', message: err.message });
@@ -589,30 +589,66 @@ exports.completeWorkout = async (req, res) => {
 };
 
 /**
- * Notify coach on workout completion (Helper refactor needed to be clean, inserting here)
+ * Tell the right person a session was completed.
+ *
+ * The trainee normally completes and the coach is told. When a coach completes
+ * it on the trainee's behalf — the trainee could not run the session, so the
+ * coach typed it in — the notification goes to the *trainee* with its own type,
+ * because the coach is the one who did it and there is no author recorded on the
+ * set logs. Nobody is notified about their own action.
  */
-const notifyCoachOnCompletion = async (workoutId) => {
+const notifyOnCompletion = async (workoutId, actor) => {
     try {
         const workout = await Workout.findByIdWithExercises(workoutId);
-        if (workout && workout.coach_id) {
-            const traineeResult = await require('../config/database').query('SELECT name FROM users WHERE id = $1', [workout.trainee_id]);
-            const traineeName = traineeResult.rows[0]?.name || 'Trainee';
+        if (!workout || workout.coach_id == null) return;
 
-            // Only notify if coach is not the trainee (prevent self-notification)
-            if (workout.coach_id !== workout.trainee_id) {
-                const params = JSON.stringify({ name: traineeName, workoutName: workout.name });
+        const coachId = String(workout.coach_id);
+        const traineeId = workout.trainee_id != null ? String(workout.trainee_id) : null;
+        // A coach's own routine is stored with `trainee_id = coach_id`, and plans
+        // written before that column existed have no trainee at all
+        // (`sessionOwnerId()` falls back to the coach): nobody else to tell.
+        if (traineeId == null || traineeId === coachId) return;
 
-                await NotificationController.createNotification(
-                    workout.coach_id,
-                    params,
-                    params,
-                    'workout_completed',
-                    workout.id,
-                    true // sendPush = true (will add config option to disable in future)
-                );
-            }
+        const actorId = actor?.id != null ? String(actor.id) : null;
+        const completedByTrainee = actorId == null || actorId === traineeId;
+
+        const recipients = [workout.coach_id, workout.trainee_id].filter(id => id != null);
+        const people = await pool.query('SELECT id, name FROM users WHERE id = ANY($1::int[])', [recipients]);
+        const nameOf = (id) => people.rows.find(row => String(row.id) === String(id))?.name;
+
+        // The coach wrote the session: tell the trainee it has been filled in.
+        if (!completedByTrainee) {
+            const params = JSON.stringify({
+                name: nameOf(workout.coach_id) || 'Coach',
+                workoutName: workout.name
+            });
+
+            await NotificationController.createNotification(
+                workout.trainee_id,
+                params,
+                params,
+                'workout_completed_by_coach',
+                workout.id,
+                true // sendPush = true
+            );
+            return;
         }
-    } catch (e) { console.error('Notify coach error', e); }
+
+        // The trainee wrote it: the coach hears about it, as before.
+        const params = JSON.stringify({
+            name: nameOf(workout.trainee_id) || 'Trainee',
+            workoutName: workout.name
+        });
+
+        await NotificationController.createNotification(
+            workout.coach_id,
+            params,
+            params,
+            'workout_completed',
+            workout.id,
+            true // sendPush = true (will add config option to disable in future)
+        );
+    } catch (e) { console.error('Notify on completion error', e); }
 };
 
 /**

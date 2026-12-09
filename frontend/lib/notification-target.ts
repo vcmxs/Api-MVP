@@ -31,6 +31,7 @@ export function getNotificationTarget(n: RawNotification): NotificationTarget {
     }
 
     case "workout_completed":
+    case "workout_completed_by_coach":
     case "workout_assigned": {
       // `related_id` is the workout plan; the sheet fetches the plan itself, so
       // the name here is only the header placeholder while it loads.

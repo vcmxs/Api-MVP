@@ -14,6 +14,10 @@ const TEMPLATES = {
         workoutCompletedBody: '{name} completed the workout: {workoutName}',
         workoutCompletedBodyNamed: '{name} completed a workout',
         workoutCompletedBodyAnon: 'A trainee completed a workout',
+        workoutCompletedByCoachTitle: 'Workout Filled In',
+        workoutCompletedByCoachBody: '{name} filled in your workout: {workoutName}',
+        workoutCompletedByCoachBodyNamed: '{name} filled in a workout for you',
+        workoutCompletedByCoachBodyAnon: 'Your coach filled in a workout for you',
         workoutAssignedTitle: 'Workout Assigned',
         workoutAssignedTitleCoop: 'New Co-Op Workout Assigned',
         workoutAssignedBody: '{name} assigned you a new workout: {workoutName}',
@@ -54,6 +58,10 @@ const TEMPLATES = {
         workoutCompletedBody: '{name} completó la rutina: {workoutName}',
         workoutCompletedBodyNamed: '{name} completó una rutina',
         workoutCompletedBodyAnon: 'Un alumno completó una rutina',
+        workoutCompletedByCoachTitle: 'Rutina Rellena',
+        workoutCompletedByCoachBody: '{name} rellenó tu rutina: {workoutName}',
+        workoutCompletedByCoachBodyNamed: '{name} rellenó una rutina por ti',
+        workoutCompletedByCoachBodyAnon: 'Tu entrenador rellenó una rutina por ti',
         workoutAssignedTitle: 'Rutina Asignada',
         workoutAssignedTitleCoop: 'Nueva Rutina Co-Op Asignada',
         workoutAssignedBody: '{name} te asignó una nueva rutina: {workoutName}',
@@ -149,6 +157,16 @@ function buildNotificationText(type, params = {}, language = DEFAULT_LANGUAGE, f
                 body: p.name && p.workoutName
                     ? fill(t.workoutCompletedBody, p)
                     : p.name ? fill(t.workoutCompletedBodyNamed, p) : t.workoutCompletedBodyAnon,
+            };
+
+        // A coach typed the session in for the trainee: the trainee is the one
+        // being told, and the wording says the set log was not theirs.
+        case 'workout_completed_by_coach':
+            return {
+                title: t.workoutCompletedByCoachTitle,
+                body: p.name && p.workoutName
+                    ? fill(t.workoutCompletedByCoachBody, p)
+                    : p.name ? fill(t.workoutCompletedByCoachBodyNamed, p) : t.workoutCompletedByCoachBodyAnon,
             };
 
         case 'workout_assigned': {

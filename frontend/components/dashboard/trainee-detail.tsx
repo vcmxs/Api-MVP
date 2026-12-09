@@ -20,6 +20,7 @@ import { parseExerciseNotes, type ExerciseNoteEntry } from "@/lib/exercise-notes
 import { ExerciseReferenceButton } from "./exercise-reference-dialog"
 import { groupLabel, linkAccent } from "./exercise-reorder"
 import { WorkoutPrescriptionEditor } from "./workout-prescription-editor"
+import { WorkoutDetailSheet, type DisplayWorkout } from "./workouts-view"
 import type { PrescriptionExercise } from "@/lib/workout-prescription"
 import { countCompletedSets, isLogCompleted, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import type { ApiTrainee } from "./trainees-view"
@@ -91,6 +92,33 @@ interface ApiWorkout {
   exercises?: ApiExercise[]
   coach_id?: number
   coachId?: number
+}
+
+/**
+ * Header fields for `WorkoutDetailSheet`, the sheet the trainee logs sets in.
+ *
+ * The coach opens it from here to fill a session in on the trainee's behalf, so
+ * the owner is always the trainee of this page: the sheet titles itself with
+ * their name and treats the coach as a guest writer. Whatever is not in this
+ * object — exercises, logs, status — the sheet fetches from
+ * `GET /workout-plans/:id`.
+ */
+function toSessionWorkout(workout: ApiWorkout, trainee: ApiTrainee): DisplayWorkout {
+  const status = String(workout.status ?? "").toLowerCase()
+  return {
+    id: Number(workout.id),
+    name: workout.name,
+    description: workout.description,
+    scheduledDate: workout.scheduledDate
+      ? new Date(`${workout.scheduledDate.split("T")[0]}T12:00:00`)
+      : new Date(),
+    exercises: [],
+    status: status === "completed" ? "completed" : status === "assigned" ? "assigned" : "pending",
+    isCoachAssigned: true,
+    isCoOp: false,
+    ownerName: trainee.name,
+    ownerId: trainee.id,
+  }
 }
 
 interface ApiNote {
@@ -336,6 +364,10 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
   const [deleteWorkoutTarget, setDeleteWorkoutTarget] = useState<ApiWorkout | null>(null)
   const [deletingWorkout, setDeletingWorkout] = useState(false)
   const [deleteWorkoutError, setDeleteWorkoutError] = useState("")
+  // The routine opened as a *session* (the same sheet the trainee uses), so the
+  // coach can log sets and complete the day on the trainee's behalf. The sheet in
+  // this file reviews the plan; that one writes it.
+  const [sessionWorkout, setSessionWorkout] = useState<DisplayWorkout | null>(null)
   const isCoachView = ["coach", "admin"].includes(String(user?.role ?? "").toLowerCase())
   const [viewMode, setViewMode] = useState<"list" | "calendar">("calendar")
   const [calendarDate, setCalendarDate] = useState(() => {
@@ -486,6 +518,12 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
       setDeletingWorkout(false)
     }
   }
+
+  // A finished routine is history, but not frozen: the plan and the logged sets
+  // can still be corrected (the API no longer answers 409 on those writes). Only
+  // deleting the plan is closed once it is completed — that erases the session
+  // instead of correcting it.
+  const detailWorkoutCompleted = String(detailWorkout?.status ?? "").toLowerCase() === "completed"
 
   // Merge: use profile data if available, fall back to list data
   const display = {
@@ -1099,7 +1137,7 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
           <div className="flex-1 overflow-y-auto p-6">
             {/* Workout meta */}
             {detailWorkout && (
-              <div className="mb-6 flex items-center gap-3">
+              <div className="mb-6 flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-2 text-sm text-[#888888]">
                   <Calendar className="h-4 w-4" />
                   <span>
@@ -1114,18 +1152,28 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                 >
                   {detailWorkout.status}
                 </div>
-                {isCoachView && (String(detailWorkout.status).toLowerCase() === "completed" ? (
-                  <span
-                    className="ml-auto max-w-[150px] text-right text-[10px] leading-tight text-[#555555]"
-                    title={t.traineeDetail.completedLocked}
-                  >
-                    {t.traineeDetail.completedLocked}
-                  </span>
-                ) : (
+                {isCoachView && (
                   <div className={cn("ml-auto flex items-center gap-2", editingWorkout && "hidden")}>
+                    {/* Opens the session sheet: the coach logs the trainee's sets
+                        and completes the day there, on the trainee's behalf. */}
                     <button
                       type="button"
-                      onClick={() => setEditingWorkout(true)}
+                      onClick={() => setSessionWorkout(toSessionWorkout(detailWorkout, trainee))}
+                      title={t.traineeDetail.logSets}
+                      aria-label={t.traineeDetail.logSets}
+                      className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] px-2.5 text-xs font-medium text-[#888888] transition-colors hover:border-[#00ffff]/40 hover:text-[#00ffff]"
+                    >
+                      <Dumbbell className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">{t.traineeDetail.logSets}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // Completed sessions can be corrected; the prescription is
+                        // part of what was recorded, so ask before opening it.
+                        if (detailWorkoutCompleted && !window.confirm(t.workouts.confirmEditCompleted)) return
+                        setEditingWorkout(true)
+                      }}
                       disabled={detailLoading}
                       title={t.traineeDetail.editWorkout}
                       aria-label={t.traineeDetail.editWorkout}
@@ -1134,18 +1182,20 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                       <Pencil className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">{t.traineeDetail.editWorkout}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => { setDeleteWorkoutError(""); setDeleteWorkoutTarget(detailWorkout) }}
-                      title={t.traineeDetail.deleteWorkout}
-                      aria-label={t.traineeDetail.deleteWorkout}
-                      className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] px-2.5 text-xs font-medium text-[#888888] transition-colors hover:border-[#ff4444]/40 hover:text-[#ff4444]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">{t.traineeDetail.deleteWorkout}</span>
-                    </button>
+                    {!detailWorkoutCompleted && (
+                      <button
+                        type="button"
+                        onClick={() => { setDeleteWorkoutError(""); setDeleteWorkoutTarget(detailWorkout) }}
+                        title={t.traineeDetail.deleteWorkout}
+                        aria-label={t.traineeDetail.deleteWorkout}
+                        className="flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] px-2.5 text-xs font-medium text-[#888888] transition-colors hover:border-[#ff4444]/40 hover:text-[#ff4444]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">{t.traineeDetail.deleteWorkout}</span>
+                      </button>
+                    )}
                   </div>
-                ))}
+                )}
               </div>
             )}
 
@@ -1478,6 +1528,20 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* The session sheet the trainee logs sets in, opened here so the coach can
+          fill a day in on their behalf. It fetches the plan (and its logs) itself,
+          so passing the header fields is enough; the two callbacks keep the plan
+          and the workout list behind it in sync. */}
+      <WorkoutDetailSheet
+        workout={sessionWorkout}
+        open={sessionWorkout !== null}
+        onOpenChange={(open) => { if (!open) setSessionWorkout(null) }}
+        onWorkoutUpdated={(workoutId) => {
+          void refreshWorkoutDetail(workoutId)
+          void reloadWorkouts()
+        }}
+      />
     </div>
   )
 }

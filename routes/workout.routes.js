@@ -2,7 +2,7 @@
 const express = require('express');
 const workoutController = require('../controllers/workout.controller');
 const { requireActiveSubscription, authenticateToken } = require('../middleware/auth');
-const { loadWorkoutPlan, requireSessionOwner } = require('../middleware/plan-access');
+const { loadWorkoutPlan, requireSessionWriter } = require('../middleware/plan-access');
 const { requireUserAccess } = require('../middleware/user-access');
 
 const router = express.Router();
@@ -10,36 +10,43 @@ const router = express.Router();
 // Every workout-plan route is private: plan ids are sequential integers, so an
 // anonymous request could otherwise read or overwrite another trainee's plan.
 // `loadWorkoutPlan` additionally checks the caller is that plan's trainee, its
-// coach or an admin. Reading is broader than writing: `requireSessionOwner`
-// restricts the session itself (start, complete, set logs) to the trainee the
-// plan belongs to, so a coach can review a trainee's day but never log or
-// complete it on their behalf.
+// coach or an admin.
+//
+// Reading and writing are both open to that group, completed sessions included:
+// the trainee (or their coach) fixing a mistyped set, or filling in a session
+// that happened offline, is a correction to the record, not a new session.
+// `requireSessionWriter` restricts the session actions (start, complete, set
+// logs) to the trainee the plan belongs to *or their coach* — a coach writes on
+// a trainee's behalf when the trainee cannot. The one write that stays blocked
+// once the session is completed is deleting the plan: that erases the history
+// instead of correcting it.
 
 // Workout plan CRUD
 router.post('/', requireActiveSubscription, workoutController.createWorkoutPlan);
 router.post('/shared', requireActiveSubscription, workoutController.createSharedWorkoutSession);
 router.get('/shared/:sharedSessionId', authenticateToken, workoutController.getSharedSessionById);
 router.get('/:workoutPlanId', authenticateToken, loadWorkoutPlan(), workoutController.getWorkoutPlanById);
-// Completed sessions are history: no edits, no deletions.
-router.put('/:workoutPlanId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), workoutController.updateWorkoutPlan);
-router.put('/:planId', requireActiveSubscription, loadWorkoutPlan({ blockCompleted: true }), workoutController.updateWorkoutPlan); // Alternate route
+// A completed session can still be corrected; only deleting it is closed.
+router.put('/:workoutPlanId', authenticateToken, loadWorkoutPlan(), workoutController.updateWorkoutPlan);
+router.put('/:planId', requireActiveSubscription, loadWorkoutPlan(), workoutController.updateWorkoutPlan); // Alternate route
 router.delete('/:workoutPlanId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), workoutController.deleteWorkoutPlan);
 
-// Workout session management — only the trainee who owns the session may run it.
-router.post('/:workoutPlanId/start', authenticateToken, loadWorkoutPlan(), requireSessionOwner(), workoutController.startWorkout);
-router.post('/:workoutPlanId/complete', authenticateToken, loadWorkoutPlan(), requireSessionOwner(), workoutController.completeWorkout);
+// Workout session management — the trainee who owns the session, or their coach
+// when the trainee cannot run it.
+router.post('/:workoutPlanId/start', authenticateToken, loadWorkoutPlan(), requireSessionWriter(), workoutController.startWorkout);
+router.post('/:workoutPlanId/complete', authenticateToken, loadWorkoutPlan(), requireSessionWriter(), workoutController.completeWorkout);
 
 // Exercise management
-router.post('/:planId/exercises', requireActiveSubscription, loadWorkoutPlan({ blockCompleted: true }), workoutController.addExercises);
-router.delete('/:planId/exercises/:exerciseId', requireActiveSubscription, loadWorkoutPlan({ blockCompleted: true }), workoutController.deleteExercise);
-router.put('/:planId/exercises/:exerciseId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), workoutController.updateExercise);
+router.post('/:planId/exercises', requireActiveSubscription, loadWorkoutPlan(), workoutController.addExercises);
+router.delete('/:planId/exercises/:exerciseId', requireActiveSubscription, loadWorkoutPlan(), workoutController.deleteExercise);
+router.put('/:planId/exercises/:exerciseId', authenticateToken, loadWorkoutPlan(), workoutController.updateExercise);
 
-// Exercise logging — owner only, and closed once the session is completed
-// (matching the read-only state the sheet shows for a finished session).
-router.post('/:workoutPlanId/exercises/:exerciseId/logs', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), requireSessionOwner(), workoutController.logExerciseSet);
+// Exercise logging — owner or their coach, and open after completion so a set
+// logged on paper can be typed in later.
+router.post('/:workoutPlanId/exercises/:exerciseId/logs', authenticateToken, loadWorkoutPlan(), requireSessionWriter(), workoutController.logExerciseSet);
 router.get('/:workoutPlanId/exercises/:exerciseId/logs', authenticateToken, loadWorkoutPlan(), workoutController.getExerciseLogs);
-router.put('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), requireSessionOwner(), workoutController.updateExerciseLog);
-router.delete('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateToken, loadWorkoutPlan({ blockCompleted: true }), requireSessionOwner(), workoutController.deleteExerciseLog);
+router.put('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateToken, loadWorkoutPlan(), requireSessionWriter(), workoutController.updateExerciseLog);
+router.delete('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateToken, loadWorkoutPlan(), requireSessionWriter(), workoutController.deleteExerciseLog);
 
 // Per-user history. These are the only workout-plan routes that name a user
 // instead of a plan, so `loadWorkoutPlan` cannot vet them; `requireUserAccess`
