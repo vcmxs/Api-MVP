@@ -349,7 +349,7 @@ export function ExerciseReferenceDialog({ open, onOpenChange, exerciseName, targ
         <DialogHeader className="flex-row items-center gap-3 border-b border-white/[0.08] px-5 py-4">
           <BackButton onClick={() => onOpenChange(false)} label={t.common.back} />
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate text-lg font-bold">{exerciseName}</DialogTitle>
+            <DialogTitle className="break-words text-lg font-bold">{exerciseName}</DialogTitle>
             {(record?.muscle_category || bodyPart) && (
               <p className="mt-1 text-xs text-[#888]">{record?.muscle_category || bodyPart}</p>
             )}

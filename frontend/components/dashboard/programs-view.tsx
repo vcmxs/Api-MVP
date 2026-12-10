@@ -758,10 +758,10 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
         {dragHandle}
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-[#555555]">{index + 1}</span>
         <button onClick={() => onPick(ex.id)}
-          className={cn("flex flex-1 items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors hover:border-[#a78bfa]/40",
+          className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors hover:border-[#a78bfa]/40",
             ex.name ? "border-white/[0.08] bg-[#161b22] font-medium text-white" : "border-dashed border-white/[0.12] text-[#555555]")}>
           <Dumbbell className="h-3 w-3 shrink-0 text-[#555555]" />
-          <span className="flex-1 truncate">{ex.name || t.programs.selectExercise}</span>
+          <span className="min-w-0 flex-1 break-words">{ex.name || t.programs.selectExercise}</span>
           {ex.isCardio && <span className="shrink-0 rounded px-1 text-[9px] font-bold uppercase" style={{ backgroundColor: "rgba(167,139,250,0.15)", color: "#a78bfa" }}>{t.programs.cardio}</span>}
           {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
             <UnilateralToggle
@@ -1596,7 +1596,7 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                   <div className="flex min-w-0 items-start gap-1.5">
                     <DragHandle index={i} reorder={reorder} className="mt-0.5" />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-white">{ex.name}</p>
+                      <p className="break-words text-sm font-bold text-white">{ex.name}</p>
                       {!(ex.isCardio ?? ex.is_cardio) && suggestsUnilateral(ex) && (
                         <div className="mt-1">
                           <UnilateralToggle
@@ -2527,9 +2527,9 @@ function FolderDetailView({ program, onBack, onWorkoutCountChange, onRenameFolde
                           {(workout.exercises ?? []).length > 0 && (
                             <div className="mb-3 space-y-1.5">
                               {(workout.exercises ?? []).map((ex, idx) => (
-                                <div key={idx} className="flex items-center justify-between rounded-lg bg-[#0a0a0f] px-3 py-2">
-                                  <span className="text-sm text-white">{idx + 1}. {ex.name}</span>
-                                  <span className="text-xs text-[#555555]">{ex.sets}×{ex.reps}{(ex.targetWeight ?? ex.target_weight) ? ` @ ${formatLoad(ex.targetWeight ?? ex.target_weight, ex.weightUnit ?? ex.weight_unit, t.workouts.loadPlates)}` : ""}</span>
+                                <div key={idx} className="flex items-start justify-between gap-2 rounded-lg bg-[#0a0a0f] px-3 py-2">
+                                  <span className="min-w-0 break-words text-sm text-white">{idx + 1}. {ex.name}</span>
+                                  <span className="shrink-0 text-right text-xs text-[#555555]">{ex.sets}×{ex.reps}{(ex.targetWeight ?? ex.target_weight) ? ` @ ${formatLoad(ex.targetWeight ?? ex.target_weight, ex.weightUnit ?? ex.weight_unit, t.workouts.loadPlates)}` : ""}</span>
                                 </div>
                               ))}
                             </div>

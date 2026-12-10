@@ -147,10 +147,10 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, his
         {dragHandle}
         <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-[#555555]">{index + 1}</span>
         <button onClick={() => onPick(ex.id)}
-          className={cn("flex flex-1 items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors hover:border-[#00ffff]/40",
+          className={cn("flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs transition-colors hover:border-[#00ffff]/40",
             ex.name ? "border-white/[0.08] bg-[#161b22] font-medium text-white" : "border-dashed border-white/[0.12] text-[#555555]")}>
           <Dumbbell className="h-3 w-3 shrink-0 text-[#555555]" />
-          <span className="flex-1 truncate">{ex.name || "Select exercise…"}</span>
+          <span className="min-w-0 flex-1 break-words">{ex.name || "Select exercise…"}</span>
           {ex.isCardio && <span className="shrink-0 rounded px-1 text-[9px] font-bold uppercase" style={{ backgroundColor: "rgba(0,255,255,0.12)", color: "#00ffff" }}>Cardio</span>}
           {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
             <UnilateralToggle

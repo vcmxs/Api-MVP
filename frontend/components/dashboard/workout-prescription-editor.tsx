@@ -249,7 +249,7 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                   className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/[0.08] bg-[#0a0a0f] px-2 py-1.5 text-left text-xs font-medium text-white transition-colors hover:border-[#00ffff]/40"
                 >
                   <Dumbbell className="h-3 w-3 shrink-0 text-[#555555]" />
-                  <span className="truncate">{row.name || t.programs.selectExercise}</span>
+                  <span className="min-w-0 flex-1 break-words">{row.name || t.programs.selectExercise}</span>
                   {row.isCardio && (
                     <span
                       className="shrink-0 rounded px-1 text-[9px] font-bold uppercase"

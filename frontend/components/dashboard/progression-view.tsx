@@ -343,10 +343,10 @@ export function ProgressionView({ defaultSubject }: { defaultSubject?: Trainee |
                 <button
                   key={ex}
                   onClick={() => { setSelectedExercise(ex); setShowExercisePicker(false); setExerciseSearch("") }}
-                  className="flex w-full items-center justify-between px-5 py-3.5 text-left transition-colors hover:bg-white/[0.04]"
+                  className="flex w-full items-start justify-between gap-2 px-5 py-3.5 text-left transition-colors hover:bg-white/[0.04]"
                 >
-                  <span className={cn("text-sm", selectedExercise === ex ? "font-bold text-[#00ffff]" : "text-[#cccccc]")}>{ex}</span>
-                  {selectedExercise === ex && <span className="text-[#00ffff]">✓</span>}
+                  <span className={cn("min-w-0 break-words text-sm", selectedExercise === ex ? "font-bold text-[#00ffff]" : "text-[#cccccc]")}>{ex}</span>
+                  {selectedExercise === ex && <span className="shrink-0 text-[#00ffff]">✓</span>}
                 </button>
               ))}
               {filteredExercises.length === 0 && (

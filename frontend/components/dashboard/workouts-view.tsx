@@ -970,9 +970,9 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
     <div className="min-w-0 space-y-1.5 rounded-lg bg-black/10 p-2">
       <div className="mb-2 flex items-start gap-2 px-1">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <Dumbbell className="h-3 w-3 shrink-0" style={{ color: accent }} />
-            <p className="truncate text-xs font-semibold text-white">{exercise.name}</p>
+          <div className="flex items-start gap-2">
+            <Dumbbell className="mt-0.5 h-3 w-3 shrink-0" style={{ color: accent }} />
+            <p className="min-w-0 flex-1 break-words text-xs font-semibold text-white">{exercise.name}</p>
           </div>
           <p className="ml-5 text-[10px] text-[#888888]">
             {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {unilateral ? `${targetPair.left}/${targetPair.right}` : exercise.reps} {t.traineeDetail?.reps || "reps"}
@@ -1142,8 +1142,8 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
         <ExerciseReferenceButton exerciseName={exercise.name} targetUserId={traineeId} variant="thumb" />
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="min-w-0 truncate font-semibold text-white">{exercise.name}</p>
+          <div className="flex items-start gap-2">
+            <p className="min-w-0 flex-1 break-words font-semibold text-white">{exercise.name}</p>
             <span
               className="ml-auto shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold tabular-nums"
               style={{ color: progressColor, borderColor: `${progressColor}55`, backgroundColor: `${progressColor}14` }}
@@ -1758,7 +1758,7 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
         <button
           onClick={() => onPickExercise(ex.id)}
           className={cn(
-            "flex flex-1 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:border-[#00ffff]/40",
+            "flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors hover:border-[#00ffff]/40",
             ex.name
               ? "border-white/[0.08] bg-[#0a0a0f] font-medium text-white"
               : "border-dashed border-white/[0.12] bg-transparent text-[#555555]",
@@ -1766,7 +1766,7 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
           )}
         >
           <Dumbbell className="h-3.5 w-3.5 shrink-0 text-[#555555]" />
-          <span className="flex-1 truncate">{ex.name || t.programs.selectExercise}</span>
+          <span className="min-w-0 flex-1 break-words">{ex.name || t.programs.selectExercise}</span>
           {ex.isCardio && (
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ backgroundColor: "rgba(0,255,255,0.12)", color: "#00ffff" }}>{t.programs.cardio}</span>
           )}
@@ -1787,12 +1787,12 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
 
       {ex.isCardio ? (
         <div className="grid grid-cols-2 gap-2">
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-[10px] text-[#555555]">{t.programs.sets}</label>
             <NumberField value={ex.sets} decimal={false} min={0} max={50}
               onChange={(v) => onChange(ex.id, "sets", v)} className="px-3 py-2 text-sm" />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="mb-1 block text-[10px] text-[#555555]">{t.programs.durationMin}</label>
             <NumberField value={ex.reps} min={0} max={999}
               onChange={(v) => onChange(ex.id, "reps", v)} className="px-3 py-2 text-sm" />
@@ -1802,7 +1802,7 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
         <>
           <div className="grid grid-cols-3 gap-2">
             {(["sets", "reps", "weight"] as const).map((field) => (
-              <div key={field}>
+              <div key={field} className="min-w-0">
                 <div className="mb-1 flex h-5 items-center">
                   {field === "weight" ? (
                     <LoadUnitToggle value={ex.weightUnit} onChange={(unit) => onChange(ex.id, "weightUnit", unit)} />

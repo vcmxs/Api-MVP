@@ -622,11 +622,11 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                   <div className="mt-4 space-y-3">
                     {notes.map((note) => (
                       <div key={note.id} className="rounded-xl border border-white/[0.08] bg-[#0a0a0f] p-4">
-                        <div className="flex items-center justify-between">
-                          <h3 className="font-medium text-white">
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="min-w-0 break-words font-medium text-white">
                             {note.exercise_name ?? note.exerciseName ?? "Exercise"}
                           </h3>
-                          <span className="text-xs text-[#555555]">
+                          <span className="shrink-0 text-xs text-[#555555]">
                             {new Date(note.created_at ?? note.createdAt ?? "").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                           </span>
                         </div>

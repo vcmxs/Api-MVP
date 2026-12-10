@@ -88,7 +88,7 @@ export function EffortFields({ rpe, rir, trackRpe, trackRir, onChange, className
       {showRpe || showRir ? (
         <div className={cn("mt-2 grid gap-2", showRpe && showRir ? "grid-cols-2" : "grid-cols-1")}>
           {showRpe && (
-            <div>
+            <div className="min-w-0">
               <span className="text-[9px] text-[#555555]">{t.workouts.rpeLabel}</span>
               <EffortPicker
                 kind="rpe"
@@ -101,7 +101,7 @@ export function EffortFields({ rpe, rir, trackRpe, trackRir, onChange, className
             </div>
           )}
           {showRir && (
-            <div>
+            <div className="min-w-0">
               <span className="text-[9px] text-[#555555]">{t.workouts.rirLabel}</span>
               <EffortPicker
                 kind="rir"

@@ -162,8 +162,8 @@ function ExerciseCard({ exercise, accent, openReferenceLabel, onPick, onOpenRefe
             </span>
           )}
         </span>
-        <span className="flex flex-1 flex-col gap-0.5 px-2 py-1.5">
-          <span className="line-clamp-2 text-[11px] font-semibold leading-tight text-white sm:text-xs">{exercise.name}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 px-2 py-1.5">
+          <span className="break-words text-[11px] font-semibold leading-tight text-white sm:text-xs">{exercise.name}</span>
           {subtitle && <span className="truncate text-[10px] text-[#777]">{subtitle}</span>}
         </span>
       </button>
