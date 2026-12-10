@@ -26,7 +26,9 @@ const DEFAULT_DATASET_DIR = process.env.EXERCISE_DATASET_DIR || 'C:/Users/admin/
 const DEFAULT_MEDIA_DIR = 'C:/Users/admin/Documents/GitHub/Dupla-exercises-media';
 const DEFAULT_KEVIN_CSV = path.join(ROOT, 'Copia de BASE DE DATOS DE EJERCICIOS Kevin.csv');
 const JSDELIVR_BASE = 'https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@d3e64b9f1e1dab64150e81b845f0e30e88dd719a';
-const SNAPSHOT = { total: 1403, old: 165, new: 1238, orphans: 8, dataset: 1324 };
+// After migration 022 (CURL FEMORAL merged into LEG CURL TUMBADO) the database
+// holds one catalog row less; the dataset side is unchanged.
+const SNAPSHOT = { total: 1402, old: 164, new: 1238, orphans: 8, dataset: 1324 };
 
 function argValue(name, fallback) {
     const prefix = `--${name}=`;
