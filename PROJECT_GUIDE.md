@@ -98,7 +98,7 @@ Useful starting points:
 - SQL migration files live in `migrations/`; there are also root-level `run-migration*.js`, initialization, repair, and backup scripts. Migration numbering is not fully unique, and no migration tracking framework is apparent. Establish which schema and migrations are authoritative before schema changes.
 - Local database defaults are embedded in the connection configuration. Keep credentials out of documentation, logs, commits, and chat; use environment configuration and verify local secrets handling before setup.
 - `migrations/019_unilateral_exercises.sql` (+ `run-migration-019.js`, `npm run db:migrate-019`, `--dry-run` / `--production` like 018) adds per-limb prescription and logging: `exercise_library.is_unilateral`, `exercises.is_unilateral` / `reps_left` / `reps_right`, the same three on `template_exercises`, and `exercise_logs.reps_left` / `reps_right`. It is additive and idempotent; `db.js` adds the same columns on boot so a fresh database and an upgraded one agree. `exercises.reps` and `exercise_logs.reps_completed` stay `NOT NULL` and keep the **lower** of the two sides (`utils/unilateral-reps.js`), so the mobile app, the progression query and the 1RM estimate need no change to stay correct. The migration seeds `exercise_library.is_unilateral` from a name heuristic (188 rows on staging) and backfills any existing plan row linked to such a row with a symmetric pair; the builders carry a manual per-row toggle, which is what corrects a false positive. Applied to staging on 2026-12-09.
-- `migrations/021_training_days.sql` (+ `run-migration-021.js`, `npm run db:migrate-021`, `--dry-run` / `--production` like 020) adds `users.training_days`: the ISO weekdays a trainee trains on (`SMALLINT[] NOT NULL DEFAULT '{1,2,3,4,5,6}'`, 1 = Monday … 7 = Sunday) with an idempotent `users_training_days_check` (`cardinality >= 1 AND training_days <@ '{1,2,3,4,5,6,7}'::smallint[]`). It exists so the trainee dashboard's streak ("Rachas") can tell a rest day from a missed day: a rest day is neutral and never breaks the streak, a missed training day does. Additive and idempotent; `db.js` creates the column on boot and repeats the same `ALTER … IF NOT EXISTS`, so a fresh database and an upgraded one agree. Attendance itself is never stored: `GET /users/:id/streak?days=&tz=` derives it from `workout_plans.completed_at` **or** any `exercise_logs.completed_at` on that day (unioned, `DISTINCT`, bucketed with `AT TIME ZONE $tz` because the DB session runs in UTC) and returns date-only `YYYY-MM-DD` keys. Applied to staging on 2026-12-09 (20 users, all on the default week).
+- `migrations/021_training_days.sql` (+ `run-migration-021.js`, `npm run db:migrate-021`, `--dry-run` / `--production` like 020) adds `users.training_days`: the ISO weekdays a trainee trains on (`SMALLINT[] NOT NULL DEFAULT '{1,2,3,4,5,6}'`, 1 = Monday … 7 = Sunday) with an idempotent `users_training_days_check` (`cardinality >= 1 AND training_days <@ '{1,2,3,4,5,6,7}'::smallint[]`). It exists so the trainee dashboard's streak ("Rachas") can tell a rest day from a missed day: a rest day is neutral and never breaks the streak, a missed training day does. Additive and idempotent; `db.js` creates the column on boot and repeats the same `ALTER … IF NOT EXISTS`, so a fresh database and an upgraded one agree. Attendance itself is never stored: `GET /users/:id/streak?days=&tz=` derives it from `workout_plans.completed_at` **or** any `exercise_logs.completed_at` on that day (unioned, `DISTINCT`, bucketed with `AT TIME ZONE $tz` because the DB session runs in UTC) and returns date-only `YYYY-MM-DD` keys. Applied to staging on 2026-12-09 (20 users, all on the default week) and to production the same day (60 users) with `CONFIRM_PROD_MIGRATION=YES node run-migration-021.js --production` **before** the code push, because the controller selects the new column.
 
 
 ### Exercise catalog dataset (hasaneyldrm/exercises-dataset)
@@ -231,6 +231,25 @@ Verified on 2026-12-09: `GET /api/v1/version` → `build: 3b13130…`,
 `GET /api/v1/exercises?search=zancada&limit=3` carries `is_unilateral: true`, and
 `GET /api/v1/exercises/lookup?name=CURL MARTILLO UNILATERAL` answers `200` with `id 72` and the trimmed
 name. Mobile needs no change: `reps` / `reps_completed` still hold the lower side (`WEB_TO_MOBILE.md`).
+
+### Configurable streak rollout (2026-12-09)
+
+`b1548ea..92ea96b` promoted the streak work: `ca15925` (schema + API), `ed64cd3` (web), `92ea96b` (docs).
+Order matters again — `controllers/user.controller.js` selects `users.training_days` on every streak read —
+so the migration runs **before** the push.
+
+1. `CONFIRM_PROD_MIGRATION=YES node run-migration-021.js --production --dry-run`, then the same command
+   without `--dry-run` — `users.training_days` created with `users_training_days_check`, 60 users moved onto
+   the default Mon–Sat week, `unset=0`, `invalid=0`.
+2. `git push origin main`; Railway and Vercel redeploy automatically. No npm dependency was added.
+3. Verified on 2026-12-09: `GET /api/v1/version` → `build: 92ea96b6…`; `GET /api/v1/users/1/streak`,
+   `GET /api/v1/users/1/training-days` and `PUT /api/v1/users/1/training-days` all answer `401` without a
+   token (they answered `404` before the deploy), and the `/dashboard` i18n chunk served by
+   `duplagym.vercel.app` carries `Rachas` and `trainingDaysTitle`.
+
+Rollback is asymmetric on purpose: attendance is derived on every read and nothing is written to a new
+table, so reverting the web app alone leaves the column and the endpoints unused but harmless, and
+re-running `run-migration-021.js` is a no-op.
 
 ## Web app (`frontend/`)
 
