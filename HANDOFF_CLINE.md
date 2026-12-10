@@ -1743,6 +1743,55 @@ name printed trimmed. `https://duplagym.vercel.app` → 200.
 session table (`1 kg × 10/10` under *Anterior*), the chips (`62.5×10/8`), the Progression `LogRow` /
 `BestSetLine`, and that a bilateral row still prints a single number.
 
+## 2026-12-10 — The *Unilateral* switch leaves the name button and stays on every row
+
+**Why.** The pill only rendered when `suggestsUnilateral` said so, and it was painted *inside* the
+exercise-name `<button>` of four of the five builders (`workouts-view#ExerciseRow`,
+`programs-view#BuilderRow`, `assign-workout-modal#BuilderRow`, `workout-prescription-editor`); only the
+plan-day editor put it under the name. A `<button>` nested inside another `<button>` is invalid HTML, so on a
+phone the tap could open the picker instead of switching the mode, and a coach facing a movement the
+heuristic missed (or a false positive it flagged) had no way to say so.
+
+**`frontend/components/dashboard/reps-pair-field.tsx`.** New `UnilateralField`: the existing
+`UnilateralToggle` plus the `workouts.unilateralHint` line, wrapped in its own `rounded-xl` bordered strip.
+`UnilateralToggle` is unchanged and still exported, so nothing else had to move; `UnilateralField` is what
+the builders mount, always outside the name button.
+
+**Where it renders.** All five surfaces paint it in the same slot — right after the Sets/Reps/Load grid and
+before `EffortFields` — and hide it only on cardio, which prescribes duration instead of reps per side:
+`workouts-view#ExerciseRow`, `programs-view#BuilderRow` (plan builder and picker create panel),
+`programs-view#PlanDayEditorSheet`, `assign-workout-modal#BuilderRow` and `workout-prescription-editor`.
+It also shows on a row that has no name yet, exactly where Sets/Reps/Load already show, so the control does
+not blink in and out while the coach fixes a name.
+
+**Reps split.** Turning the switch on now seeds both sides from the row's current `reps`, replacing the old
+`repsLeft || reps` seeding in six places: `workouts-view#updateExercise` and `handlePickExercise`, the two
+`programs-view` builders (`updateEx`, `updateCreateEx`) plus `handlePickEx` and the plan-day `updateUnilateral`,
+`assign-workout-modal#updateBuilderEx` and its `handlePickEx`, and
+`workout-prescription-editor#toggleUnilateral`. A fresh row carries `repsLeft: 10` next to `reps: 10`, which is
+why the old rule looked right; on a `reps = 12` row it opened as `10/10` instead of `12/12`. The tradeoff, now
+written in the code: switching off and on again re-seeds from `reps` and drops a hand-made pair. That is
+accepted because `reps` is the value the pair was derived from and the pair stays editable.
+
+**Auto-activation is unchanged.** `ExercisePickerSheet` still stamps
+`isUnilateral: suggestsUnilateral(exercise)` on a pick, so a ZANCADA type movement arrives with the switch on
+and its Reps cell already split. `suggestsUnilateral` only stopped being the visibility rule; its doc comment
+now says it is a default the coach can override.
+
+**Supersedes** the pill rule recorded in *Per-side reps and the Unilateral pill reach production*
+(2026-12-09), where the pill was deliberately limited to detected exercises.
+
+**Validation.** `cd frontend && npx tsc --noEmit` clean, and `npx next build` completes: compiled in 8.4s,
+TypeScript in 13.7s, 16/16 pages generated. No API, schema, payload or locale change — the same
+`is_unilateral` / `reps_left` / `reps_right` travel as before, and `workouts.unilateral` / `unilateralHint`
+already existed in both languages.
+
+**Pending browser QA.** *Nueva rutina* → the pill sits between Kg and the RPE/RIR pills on every non-cardio
+row and is absent on a cardio row; picking ZANCADA arrives with it on and `10/10`; switching it off collapses
+the Reps cell back to one field and on again shows two; the same on Programs (builder, picker create panel,
+plan-day *Personalizar*), the assignment modal and *Editar rutina*.
+
+
 
 
 
