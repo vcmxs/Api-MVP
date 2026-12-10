@@ -85,6 +85,7 @@ const createTables = async () => {
         subscription_status VARCHAR(50) DEFAULT 'active' CHECK (subscription_status IN ('active', 'inactive', 'trial')),
         status VARCHAR(50) DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'suspended')),
         is_verified BOOLEAN DEFAULT FALSE,
+        training_days SMALLINT[] NOT NULL DEFAULT '{1,2,3,4,5,6}',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -96,6 +97,11 @@ const createTables = async () => {
     // which left NULL rows that bypass the login gate; the column must exist
     // and default to FALSE for new rows (data normalisation lives in migration 017).
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT FALSE`);
+
+    // Training days for the "Rachas" streak (migrations/021_training_days.sql):
+    // ISO weekdays 1 = Monday … 7 = Sunday. A day that is not listed there is a
+    // rest day and never breaks the streak.
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS training_days SMALLINT[] NOT NULL DEFAULT '{1,2,3,4,5,6}'`);
 
     // Referral programme + subscription bookkeeping columns. These were added to
     // the live database out of band; keeping them here means a fresh bootstrap

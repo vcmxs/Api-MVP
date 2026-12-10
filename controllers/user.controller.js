@@ -737,3 +737,213 @@ exports.getWeightHistory = async (req, res) => {
         res.status(500).json({ error: 'Internal Server Error', message: err.message });
     }
 };
+
+// ── Training days + streak (the trainee's "Rachas" panel) ───────────────────
+//
+// `users.training_days` holds ISO weekdays — 1 = Monday … 7 = Sunday — added by
+// migrations/021_training_days.sql. A day that is *not* in the list is a rest
+// day: the streak walk skips it instead of breaking on it, which is the whole
+// point (a Mon/Wed/Fri plan would otherwise reset every Tuesday).
+//
+// The walk lives in `frontend/lib/streaks.ts` so the panel can preview the
+// streak while the trainee toggles days, before anything is saved. These
+// endpoints only persist the selection and hand over the days that have
+// attendance; the dates are already expressed in the caller's timezone so the
+// client never converts a timestamp twice.
+
+const DEFAULT_TRAINING_DAYS = [1, 2, 3, 4, 5, 6];
+const STREAK_DEFAULT_DAYS = 120;
+const STREAK_MAX_DAYS = 400;
+/** Postgres reports an unknown timezone name with this SQLSTATE. */
+const INVALID_TIME_ZONE_SQLSTATE = '22023';
+
+/** Sorted, de-duplicated 1…7 array — or null when the payload is not one. */
+function normalizeTrainingDays(input) {
+    if (!Array.isArray(input)) return null;
+    const days = new Set();
+    for (const value of input) {
+        const day = Number(value);
+        if (!Number.isInteger(day) || day < 1 || day > 7) return null;
+        days.add(day);
+    }
+    return [...days].sort((a, b) => a - b);
+}
+
+/**
+ * Timezone the attendance dates are bucketed in, or null when unusable.
+ * `AT TIME ZONE` takes this as a value, but keeping the character set tight
+ * means a hostile `tz` can never look like SQL and an unknown name fails with
+ * 22023 instead of reaching the parser at all.
+ */
+function timeZoneOf(req) {
+    const tz = String(req.query?.tz || 'UTC');
+    if (!/^[A-Za-z0-9_+\/-]{1,64}$/.test(tz)) return null;
+    return tz;
+}
+
+function parseDayWindow(value) {
+    const days = Number.parseInt(value, 10);
+    if (!Number.isFinite(days)) return STREAK_DEFAULT_DAYS;
+    return Math.min(STREAK_MAX_DAYS, Math.max(7, days));
+}
+
+async function readTrainingDays(userId) {
+    const result = await pool.query(
+        'SELECT training_days FROM users WHERE id = $1',
+        [userId]
+    );
+    if (result.rows.length === 0) return null;
+    const raw = result.rows[0].training_days;
+    const days = normalizeTrainingDays(Array.isArray(raw) ? raw : DEFAULT_TRAINING_DAYS);
+    return days && days.length > 0 ? days : DEFAULT_TRAINING_DAYS;
+}
+
+/**
+ * GET /users/:userId/training-days
+ * → { userId, trainingDays: [1, 2, 3, 4, 5, 6] }
+ */
+exports.getTrainingDays = async (req, res) => {
+    const userId = Number.parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId)) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid user id' });
+    }
+
+    try {
+        const trainingDays = await readTrainingDays(userId);
+        if (!trainingDays) {
+            return res.status(404).json({ error: 'Not Found', message: 'User not found' });
+        }
+        res.json({ userId, trainingDays });
+    } catch (err) {
+        console.error('Get training days error:', err);
+        res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    }
+};
+
+/**
+ * PUT /users/:userId/training-days
+ * Body: { trainingDays: number[] }  — ISO weekdays, 1 = Monday … 7 = Sunday.
+ *
+ * At least one day must stay selected: with none, every day would be a rest day
+ * and the streak would be unbounded. The selection is de-duplicated and sorted
+ * before it is stored so the panel always reads the same order back.
+ */
+exports.updateTrainingDays = async (req, res) => {
+    const userId = Number.parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId)) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid user id' });
+    }
+
+    const trainingDays = normalizeTrainingDays(req.body?.trainingDays);
+    if (!trainingDays) {
+        return res.status(400).json({
+            error: 'Bad Request',
+            message: 'trainingDays must be an array of ISO weekdays (1 = Monday … 7 = Sunday)'
+        });
+    }
+    if (trainingDays.length === 0) {
+        return res.status(400).json({
+            error: 'Bad Request',
+            message: 'Select at least one training day'
+        });
+    }
+
+    try {
+        const result = await pool.query(
+            `UPDATE users SET training_days = $1::smallint[] WHERE id = $2
+             RETURNING id, training_days`,
+            [trainingDays, userId]
+        );
+
+        if (result.rowCount === 0) {
+            return res.status(404).json({ error: 'Not Found', message: 'User not found' });
+        }
+
+        res.json({
+            userId: result.rows[0].id,
+            trainingDays: normalizeTrainingDays(result.rows[0].training_days) ?? trainingDays
+        });
+    } catch (err) {
+        console.error('Update training days error:', err);
+        res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    }
+};
+
+/**
+ * GET /users/:userId/streak?days=120&tz=America/Caracas
+ * → { userId, trainingDays, trainedDates: ['2026-12-08', …], days }
+ *
+ * `trainedDates` is every day inside the window with attendance, where
+ * attendance is the union of:
+ *
+ *   1. a workout plan the trainee marked completed (`workout_plans.completed_at`)
+ *   2. at least one set logged that day (`exercise_logs.completed_at`)
+ *
+ * The union matters: a session the trainee never ticked "complete" still counts,
+ * and `DISTINCT` collapses the overlap so a day is never counted twice. Without
+ * this, the streak would disagree with what the trainee actually did.
+ *
+ * `completed_at` is `timestamp without time zone` holding UTC (db.js pins every
+ * session to UTC), so it has to be converted with the caller's zone before it is
+ * truncated to a date: a 22:00 session in UTC-4 is already the next UTC day, and
+ * crediting it to tomorrow would move the streak by a day — the same failure
+ * `parseSetDate` closed for the Progression chart.
+ */
+exports.getStreakAttendance = async (req, res) => {
+    const userId = Number.parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId)) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid user id' });
+    }
+
+    const timeZone = timeZoneOf(req);
+    if (!timeZone) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid timezone' });
+    }
+    const days = parseDayWindow(req.query?.days);
+
+    try {
+        const [trainingDays, attendance] = await Promise.all([
+            readTrainingDays(userId),
+            pool.query(
+                `WITH trained AS (
+                    SELECT DISTINCT (wp.completed_at AT TIME ZONE $2)::date AS day
+                      FROM workout_plans wp
+                     WHERE wp.trainee_id = $1
+                       AND wp.completed_at IS NOT NULL
+                       AND (wp.completed_at AT TIME ZONE $2)::date
+                           BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE $2)::date - ($3::int - 1)
+                               AND (CURRENT_TIMESTAMP AT TIME ZONE $2)::date
+                    UNION
+                    SELECT DISTINCT (el.completed_at AT TIME ZONE $2)::date
+                      FROM exercise_logs el
+                      JOIN workout_plans wp ON wp.id = el.workout_plan_id
+                     WHERE wp.trainee_id = $1
+                       AND el.completed_at IS NOT NULL
+                       AND (el.completed_at AT TIME ZONE $2)::date
+                           BETWEEN (CURRENT_TIMESTAMP AT TIME ZONE $2)::date - ($3::int - 1)
+                               AND (CURRENT_TIMESTAMP AT TIME ZONE $2)::date
+                 )
+                 SELECT to_char(day, 'YYYY-MM-DD') AS day FROM trained ORDER BY day`,
+                [userId, timeZone, days]
+            )
+        ]);
+
+        if (!trainingDays) {
+            return res.status(404).json({ error: 'Not Found', message: 'User not found' });
+        }
+
+        res.json({
+            userId,
+            trainingDays,
+            days,
+            trainedDates: attendance.rows.map(row => row.day)
+        });
+    } catch (err) {
+        if (err.code === INVALID_TIME_ZONE_SQLSTATE) {
+            return res.status(400).json({ error: 'Bad Request', message: 'Invalid timezone' });
+        }
+        console.error('Get streak attendance error:', err);
+        res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    }
+};
+

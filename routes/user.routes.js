@@ -4,9 +4,16 @@ const router = express.Router();
 const userController = require('../controllers/user.controller');
 const upload = require('../config/upload');
 const { authenticateToken } = require('../middleware/auth');
+const { requireUserAccess } = require('../middleware/user-access');
 
 // Weight History
 router.get('/:userId/weight-history', authenticateToken, userController.getWeightHistory);
+
+// Training days + streak (the trainee's "Rachas" panel). Same rule as the
+// history routes: yourself, an admin, or the coach linked to that trainee.
+router.get('/:userId/training-days', authenticateToken, requireUserAccess(), userController.getTrainingDays);
+router.put('/:userId/training-days', authenticateToken, requireUserAccess(), userController.updateTrainingDays);
+router.get('/:userId/streak', authenticateToken, requireUserAccess(), userController.getStreakAttendance);
 
 // User profile routes
 router.get('/:userId', userController.getUserById);
