@@ -18,12 +18,11 @@ import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { isPaymentInactive } from "@/lib/trainee-payment"
 import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
-import { suggestsUnilateral } from "@/lib/unilateral"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { PreviousSessionChips } from "./previous-session-chips"
-import { RepsSideMarker, UnilateralToggle } from "./reps-pair-field"
+import { RepsSideMarker, UnilateralField } from "./reps-pair-field"
 import { AssignWorkoutModal } from "./assign-workout-modal"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
@@ -388,9 +387,10 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
   const updateCreateEx = (id: string, field: keyof BuilderEx, value: string | number | boolean) =>
     setCreateExercises(p => p.map(e => {
       if (e.id !== id) return e
-      // Turning per-side on seeds both sides with the reps the row already had.
+      // Turning per-side on splits the shared target: both sides start at the
+      // `reps` the row carries, never at a stale number from a previous toggle.
       const seeded = field === "isUnilateral" && value
-        ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps }
+        ? { repsLeft: e.reps, repsRight: e.reps }
         : {}
       return {
         ...e,
@@ -418,7 +418,7 @@ function WorkoutPickerPanel({ open, onClose, onSelect, available, programFolderI
           name: n,
           isCardio,
           isUnilateral: isCardio ? false : (isUnilateral ?? false),
-          ...(isCardio ? {} : isUnilateral ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps } : {}),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: e.reps, repsRight: e.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           // A different movement means a different effort target.
           ...(e.name === n ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
@@ -763,12 +763,6 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
           <Dumbbell className="h-3 w-3 shrink-0 text-[#555555]" />
           <span className="min-w-0 flex-1 break-words">{ex.name || t.programs.selectExercise}</span>
           {ex.isCardio && <span className="shrink-0 rounded px-1 text-[9px] font-bold uppercase" style={{ backgroundColor: "rgba(167,139,250,0.15)", color: "#a78bfa" }}>{t.programs.cardio}</span>}
-          {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
-            <UnilateralToggle
-              active={!!ex.isUnilateral}
-              onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
-            />
-          )}
         </button>
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-3.5 w-3.5" /></button>
@@ -841,6 +835,13 @@ function BuilderRow({ ex, index, onChange, onEffortChange, onRemove, onPick, use
           </>
         )}
       </div>
+      {/* Per-side switch, between the prescription grid and the effort block. */}
+      {!ex.isCardio && (
+        <UnilateralField
+          active={!!ex.isUnilateral}
+          onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
+        />
+      )}
       {!ex.isCardio && (
         <EffortFields
           rpe={ex.rpe}
@@ -911,9 +912,10 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
   }
   const updateEx = (id: string, field: keyof BuilderEx, value: string | number | boolean) => setExercises(p => p.map(e => {
     if (e.id !== id) return e
-    // Turning per-side on seeds both sides with the reps the row already had.
+    // Turning per-side on splits the shared target: both sides start at the
+    // `reps` the row carries, never at a stale number from a previous toggle.
     const seeded = field === "isUnilateral" && value
-      ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps }
+      ? { repsLeft: e.reps, repsRight: e.reps }
       : {}
     return {
       ...e,
@@ -936,7 +938,7 @@ function WorkoutBuilderSheet({ open, onOpenChange, programId, programColor, onCr
           name: n,
           isCardio,
           isUnilateral: isCardio ? false : (isUnilateral ?? false),
-          ...(isCardio ? {} : isUnilateral ? { repsLeft: e.repsLeft || e.reps, repsRight: e.repsRight || e.reps } : {}),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: e.reps, repsRight: e.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           // A different movement means a different effort target.
           ...(e.name === n ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),
@@ -1530,12 +1532,9 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
         ...ex,
         is_unilateral: next ? 1 : 0,
         isUnilateral: next,
-        ...(next
-          ? {
-              reps_left: ex.reps_left ?? ex.repsLeft ?? ex.reps,
-              reps_right: ex.reps_right ?? ex.repsRight ?? ex.reps,
-            }
-          : {}),
+        // Splitting the target: both sides start at the shared reps, never at a
+        // stale pair from a previous toggle.
+        ...(next ? { reps_left: toFiniteNumber(ex.reps), reps_right: toFiniteNumber(ex.reps) } : {}),
       }
     }))
 
@@ -1597,14 +1596,6 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     <DragHandle index={i} reorder={reorder} className="mt-0.5" />
                     <div className="min-w-0">
                       <p className="break-words text-sm font-bold text-white">{ex.name}</p>
-                      {!(ex.isCardio ?? ex.is_cardio) && suggestsUnilateral(ex) && (
-                        <div className="mt-1">
-                          <UnilateralToggle
-                            active={!!(ex.is_unilateral ?? ex.isUnilateral)}
-                            onToggle={() => updateUnilateral(i)}
-                          />
-                        </div>
-                      )}
                       {trainee && !(ex.isCardio ?? ex.is_cardio) && (
                         <PreviousSessionChips
                           exerciseName={ex.name}
@@ -1710,6 +1701,14 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
                     )
                   })}
                 </div>
+                {/* Per-side switch, between the prescription grid and the
+                    effort block: the pair it splits is the Reps cell above. */}
+                {!(ex.is_cardio || ex.isCardio) && (
+                  <UnilateralField
+                    active={!!(ex.is_unilateral ?? ex.isUnilateral)}
+                    onToggle={() => updateUnilateral(i)}
+                  />
+                )}
                 {!(ex.is_cardio || ex.isCardio) && (
                   <EffortFields
                     rpe={ex.rpe}

@@ -53,12 +53,11 @@ export function isUnilateralExercise(exercise: UnilateralFlags | null | undefine
 /**
  * True when the exercise looks per-side on its own, i.e. before the coach says so.
  *
- * This is what decides whether the builders offer the *Unilateral* pill: painting
- * it on every picked row read as if a bilateral movement had a mode to switch, so
- * it now appears only for a movement that is — or is named like — a per-side one.
- * The stored flag is still the coach's call (migration 019 seeds it), and the name
- * is the safety net that keeps the pill reachable for a catalogue row the seed did
- * not catch: that way turning the pill off never hides the way back on.
+ * This is what `ExercisePickerSheet` stamps on a picked row, so a movement that
+ * is — or is named like — a per-side one arrives in the builder with the
+ * *Unilateral* switch already on and its Reps cell already split. It never hides
+ * the switch: every builder paints it on each non-cardio row, because the stored
+ * flag is the coach's call and the name is only a starting point.
  */
 export function suggestsUnilateral(exercise: UnilateralFlags | null | undefined): boolean {
   return isUnilateralExercise(exercise) || isUnilateralName(exercise?.name);

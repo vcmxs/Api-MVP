@@ -37,8 +37,8 @@ import { getNotificationTarget } from "@/lib/notification-target"
 import { usePreviousSessionLogs, type PreviousSession } from "@/lib/use-last-session-history"
 import { PreviousSessionChips, PreviousSessionDetail } from "./previous-session-chips"
 import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
-import { formatSetReps, isUnilateralExercise, repsPair, suggestsUnilateral } from "@/lib/unilateral"
-import { RepsPairField, UnilateralToggle } from "./reps-pair-field"
+import { formatSetReps, isUnilateralExercise, repsPair } from "@/lib/unilateral"
+import { RepsPairField, UnilateralField } from "./reps-pair-field"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -1770,12 +1770,6 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
           {ex.isCardio && (
             <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide" style={{ backgroundColor: "rgba(0,255,255,0.12)", color: "#00ffff" }}>{t.programs.cardio}</span>
           )}
-          {!ex.isCardio && ex.name && suggestsUnilateral(ex) && (
-            <UnilateralToggle
-              active={!!ex.isUnilateral}
-              onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
-            />
-          )}
         </button>
         {reorderArrows}
         <button onClick={() => onRemove(ex.id)} className="text-[#555555] hover:text-[#ff4444]"><X className="h-4 w-4" /></button>
@@ -1832,6 +1826,14 @@ function ExerciseRow({ ex, index, onChange, onEffortChange, onRemove, onPickExer
         </>
       )}
 
+      {/* Per-side switch, between the prescription grid and the effort block. */}
+      {!ex.isCardio && (
+        <UnilateralField
+          active={!!ex.isUnilateral}
+          onToggle={() => onChange(ex.id, "isUnilateral", !ex.isUnilateral)}
+        />
+      )}
+
       {!ex.isCardio && (
         <EffortFields
           rpe={ex.rpe}
@@ -1880,10 +1882,10 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
   const updateExercise = (id: string, field: keyof BuilderExercise, value: string | number | boolean) =>
     setExercises(prev => prev.map((ex) => {
       if (ex.id !== id) return ex
-      // Turning per-side on seeds both sides with the reps the row already had,
-      // so the two fields never start at zero.
+      // Turning per-side on splits the shared target: both sides start at the
+      // `reps` the row carries, never at a stale number from a previous toggle.
       const seeded = field === "isUnilateral" && value
-        ? { repsLeft: ex.repsLeft || ex.reps, repsRight: ex.repsRight || ex.reps }
+        ? { repsLeft: ex.reps, repsRight: ex.reps }
         : {}
       return {
         ...ex,
@@ -1911,10 +1913,10 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
           ...ex,
           name: exName,
           isCardio,
-          // Cardio never logs reps per side; a unilateral movement starts both
-          // sides at the reps the row already carries.
+          // Cardio never logs reps per side; a unilateral movement splits the
+          // target the row already carries into both sides.
           isUnilateral: isCardio ? false : (isUnilateral ?? false),
-          ...(isCardio ? {} : isUnilateral ? { repsLeft: ex.repsLeft || ex.reps, repsRight: ex.repsRight || ex.reps } : {}),
+          ...(isCardio ? {} : isUnilateral ? { repsLeft: ex.reps, repsRight: ex.reps } : {}),
           exerciseLibraryId: exerciseLibraryId ?? undefined,
           // A different movement means a different effort target.
           ...(ex.name === exName ? {} : { rpe: null, rir: null, trackRpe: false, trackRir: false }),

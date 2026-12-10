@@ -135,6 +135,46 @@ export function RepsSideMarker({ side, className }: { side: RepsSide; className?
 }
 
 /**
+ * The *Unilateral* switch as its own line of a builder row.
+ *
+ * Every editing and assignment surface needs the same control in the same
+ * place — between the Sets/Reps/Load grid and the effort block — so it lives
+ * here instead of five copies of a bordered strip. Painting it inside the
+ * exercise-name button (where it used to sit) also nested a `<button>` inside
+ * another one, so a tap could fall through to the picker instead of switching
+ * the mode; this line is outside that button.
+ *
+ * The pill is always rendered, not only on a movement the heuristic detected:
+ * the catalogue flag is a default (the picker turns it on for a unilateral
+ * name), never a restriction, and a coach who turned it off must keep the way
+ * back on. The hint follows the same wording as the effort block's, so both
+ * rows read as the same kind of control.
+ */
+export function UnilateralField({
+  active,
+  onToggle,
+  className,
+  disabled,
+}: {
+  active: boolean
+  onToggle: () => void
+  className?: string
+  disabled?: boolean
+}) {
+  const { t } = useT()
+
+  return (
+    <div className={cn(
+      "mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.06] bg-black/20 p-2",
+      className,
+    )}>
+      <UnilateralToggle active={active} onToggle={onToggle} disabled={disabled} />
+      <span className="min-w-0 text-[9px] leading-tight text-[#555555]">{t.workouts.unilateralHint}</span>
+    </div>
+  )
+}
+
+/**
  * Small "Unilateral" pill that flips the per-side mode of one exercise.
  *
  * The catalogue flag is only a default: a row can be a unilateral movement the

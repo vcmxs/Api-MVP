@@ -6,7 +6,6 @@ import { NumberField } from "@/components/ui/number-field"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-import { suggestsUnilateral } from "@/lib/unilateral"
 import {
   buildPrescriptionPayload,
   countLoggedSets,
@@ -21,7 +20,7 @@ import { ExercisePickerSheet, type PickedExercise } from "./exercise-picker-shee
 import { EffortFields } from "./effort-fields"
 import { LoadUnitToggle } from "./load-unit-toggle"
 import { PreviousSessionChips } from "./previous-session-chips"
-import { RepsPairField, UnilateralToggle } from "./reps-pair-field"
+import { RepsPairField, UnilateralField } from "./reps-pair-field"
 import {
   DragHandle, ReorderArrows, SupersetToggle, linkedGroupSize, linkRingClass, moveItem, useExerciseReorder,
 } from "./exercise-reorder"
@@ -144,20 +143,17 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
   /**
    * Flip one row between bilateral and per-side.
    *
-   * Turning it on seeds both sides from the shared target; turning it off keeps
-   * the pair in the draft (nothing is lost if the coach changes their mind
-   * before saving) but the payload sends `is_unilateral: 0` with no pair.
+   * Turning it on splits the shared target in two — both sides start at the
+   * `reps` the row carries, so the pair never starts empty or at a stale number
+   * from a previous toggle. Turning it off keeps the pair in the draft (nothing
+   * is lost if the coach changes their mind before saving) but the payload
+   * sends `is_unilateral: 0` with no pair.
    */
   const toggleUnilateral = (row: DraftExercise) => {
     const isUnilateral = !row.isUnilateral
     patchRow(row.rowId, {
       isUnilateral,
-      ...(isUnilateral
-        ? {
-            repsLeft: row.repsLeft || row.reps,
-            repsRight: row.repsRight || row.reps,
-          }
-        : {}),
+      ...(isUnilateral ? { repsLeft: row.reps, repsRight: row.reps } : {}),
     })
   }
 
@@ -257,12 +253,6 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                     >
                       {t.programs.cardio}
                     </span>
-                  )}
-                  {!row.isCardio && suggestsUnilateral(row) && (
-                    <UnilateralToggle
-                      active={row.isUnilateral}
-                      onToggle={() => toggleUnilateral(row)}
-                    />
                   )}
                 </button>
                 <ReorderArrows index={index} total={draft.length} reorder={reorder} className="md:hidden" />
@@ -386,6 +376,15 @@ export function WorkoutPrescriptionEditor({ plan, targetUserId, subjectName, onC
                   </>
                 )}
               </div>
+
+              {/* Per-side switch, right below the prescription it splits: the
+                  pair is the Reps cell of the row above. */}
+              {!row.isCardio && (
+                <UnilateralField
+                  active={row.isUnilateral}
+                  onToggle={() => toggleUnilateral(row)}
+                />
+              )}
 
               {/* Target effort. Hidden on cardio because the session table never
                   asks for RPE/RIR on a time/distance set. */}
