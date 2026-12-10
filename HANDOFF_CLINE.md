@@ -1791,6 +1791,13 @@ row and is absent on a cardio row; picking ZANCADA arrives with it on and `10/10
 the Reps cell back to one field and on again shows two; the same on Programs (builder, picker create panel,
 plan-day *Personalizar*), the assignment modal and *Editar rutina*.
 
+**Deployed.** Pushed `747bb42..345e726` (the web commit `99207e9` plus this record) to `main` on
+2026-12-10; Railway redeployed on its own and `GET /api/v1/version` answers
+`build: 345e726…`, `startedAt 2026-12-10T20:05:04Z`. No migration was involved and none was run — the change
+touches no table, the same `is_unilateral` / `reps_left` / `reps_right` travel as before. Sanity pass after the
+redeploy: `GET /exercises?search=zancada&limit=3` → `200`, `GET /notifications` without a token → `401` (auth
+intact), and `https://duplagym.vercel.app` `/` and `/login` → `200`. The browser QA above is still owed.
+
 
 
 
