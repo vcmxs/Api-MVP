@@ -1,9 +1,16 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { cn, getLocalISOString } from "@/lib/utils"
+import {
+  buildStreakDays,
+  computeStreak,
+  normalizeTrainingDays,
+  type StreakSummary,
+} from "@/lib/streaks"
+import { StreaksModal } from "./streaks-modal"
 import { 
   Dumbbell, 
   Flame, 
@@ -16,16 +23,14 @@ import {
   AlertTriangle
 } from "lucide-react"
 
+/** Attendance window requested for the streak: plenty for the "record" figure. */
+const STREAK_WINDOW_DAYS = 120
+
 // --- Helper Functions ---
 function calculateExpiry(endDate?: string) {
   if (!endDate) return null
   const diff = new Date(endDate).getTime() - new Date().getTime()
   return Math.ceil(diff / (1000 * 60 * 60 * 24))
-}
-
-function calculateStreak(workouts: any[]) {
-  // Simple streak calculation for now
-  return 0 // Placeholder, could be enhanced based on completed workouts
 }
 
 function calculateTotalWorkouts(workouts: any[]) {
@@ -39,6 +44,10 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
   const [nutrition, setNutrition] = useState<any>(null)
   const [weightHistory, setWeightHistory] = useState<any[]>([])
   const [profile, setProfile] = useState<any>(null)
+  // Training days + attendance for the streak stat. `null` until the first
+  // response, which is why the card shows "--" instead of a 0 it cannot back up.
+  const [streak, setStreak] = useState<{ trainingDays: number[]; trainedDates: string[] } | null>(null)
+  const [streakOpen, setStreakOpen] = useState(false)
   
   const expiryDays = calculateExpiry(user?.coachSubscriptionEndDate ?? user?.coach_subscription_end_date)
   const isExpired = expiryDays !== null && expiryDays < 0
@@ -81,6 +90,23 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
       if (pRes) setProfile(pRes)
     } catch (e) {}
 
+    try {
+      // Fetch streak: training days + the days with attendance. `tz` is explicit
+      // because the API session runs in UTC and the days must be bucketed here,
+      // where the trainee actually is. Failures are silent — the card just keeps
+      // showing "--" and the panel offers a retry.
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+      const sRes = await apiFetch<{ trainingDays?: number[]; trainedDates?: string[] }>(
+        `/users/${user.id}/streak?days=${STREAK_WINDOW_DAYS}&tz=${encodeURIComponent(timeZone)}`
+      )
+      if (sRes) {
+        setStreak({
+          trainingDays: normalizeTrainingDays(sRes.trainingDays),
+          trainedDates: Array.isArray(sRes.trainedDates) ? sRes.trainedDates : [],
+        })
+      }
+    } catch (e) {}
+
   }, [user?.id])
 
   useEffect(() => {
@@ -88,10 +114,21 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
   }, [fetchData])
 
   // Process data for UI
-  const stats = {
-    workoutsCompleted: calculateTotalWorkouts(workouts),
-    streak: calculateStreak(workouts)
-  }
+  const workoutsCompleted = calculateTotalWorkouts(workouts)
+
+  // Rest days are skipped by `computeStreak`, so a Mon/Wed/Fri plan keeps its
+  // streak through Tuesday instead of resetting every week.
+  const streakSummary: StreakSummary = useMemo(
+    () =>
+      computeStreak(
+        buildStreakDays({
+          trainedDayKeys: streak?.trainedDates ?? [],
+          trainingDays: streak?.trainingDays ?? [],
+          windowDays: STREAK_WINDOW_DAYS,
+        })
+      ),
+    [streak]
+  )
 
   const todayStr = getLocalISOString()
   const todaysWorkout = workouts.find(w => w.scheduledDate?.startsWith(todayStr) && w.status !== 'completed') || 
@@ -169,19 +206,34 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
             <Dumbbell className="h-6 w-6 text-[#00ffff]" />
           </div>
           <div>
-            <p className="text-2xl font-bold text-white leading-none mb-1">{stats.workoutsCompleted}</p>
+            <p className="text-2xl font-bold text-white leading-none mb-1">{workoutsCompleted}</p>
             <p className="text-[10px] font-bold uppercase tracking-wider text-[#888888]">{t.traineeOverview.workoutsCompleted}</p>
           </div>
         </div>
-        <div className="flex items-center gap-4 rounded-2xl border border-white/[0.08] bg-[#161b22] p-5">
+        {/* Clickable: opens the streak panel, where the trainee sets their
+            training days and sees why rest days do not break the streak. */}
+        <button
+          type="button"
+          onClick={() => setStreakOpen(true)}
+          aria-haspopup="dialog"
+          aria-label={t.traineeOverview.openStreaks}
+          className={cn(
+            "group flex items-center gap-4 rounded-2xl border border-white/[0.08] bg-[#161b22] p-5 text-left",
+            "transition-colors hover:border-[#00ffff]/40 hover:bg-[#00ffff]/[0.06]",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00ffff]/60"
+          )}
+        >
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#00ffff]/10">
             <Flame className="h-6 w-6 text-[#00ffff]" />
           </div>
           <div>
-            <p className="text-2xl font-bold text-white leading-none mb-1">{stats.streak}</p>
+            <p className="text-2xl font-bold text-white leading-none mb-1">
+              {streak ? streakSummary.current : '--'}
+            </p>
             <p className="text-[10px] font-bold uppercase tracking-wider text-[#888888]">{t.traineeOverview.dayStreak}</p>
           </div>
-        </div>
+          <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-[#555] transition-colors group-hover:text-[#00ffff]" />
+        </button>
       </div>
 
       {/* Featured Workout */}
@@ -300,6 +352,22 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
           </div>
         </div>
       </div>
+
+      {/* Panel behind the streak stat. It refetches on open and hands the saved
+          selection back so the number above updates without a page reload. */}
+      {user?.id && (
+        <StreaksModal
+          open={streakOpen}
+          onOpenChange={setStreakOpen}
+          userId={user.id}
+          onSaved={(trainingDays) =>
+            setStreak(current => ({
+              trainingDays,
+              trainedDates: current?.trainedDates ?? [],
+            }))
+          }
+        />
+      )}
 
     </div>
   )
