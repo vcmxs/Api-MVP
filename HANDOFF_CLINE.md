@@ -1798,6 +1798,78 @@ row and is absent on a cardio row; picking ZANCADA arrives with it on and `10/10
 the Reps cell back to one field and on again shows two; the same on Programs (builder, picker create panel,
 plan-day *Personalizar*), the assignment modal and *Editar rutina*.
 
+## 2026-12-10 — Media for the last 40 catalogue rows (migration 023)
+
+**Why.** Forty rows of the coach's original catalogue (`source = 'catalog'`, `dataset_id NULL`) had no media at
+all — `gif_file` had been NULL since they were imported — so the session card and the picker showed the
+dumbbell placeholder and the reference dialog had nothing to play. The 40 files were sitting in a scratch
+folder (`Api-MVP/Gif`: 33 GIF89a + 7 JFIF JPEG, ~27 MB) with no home, and every one of them matched one of
+those rows by catalog id.
+
+**What shipped.**
+
+- Media — the 40 files live in the media repository (`vcmxs/Dupla-exercises-media`), folder `gif/`, commit
+  `fba44c30a7b4db7a44fb1852e2e2dd3dd2413e77`, named after the catalog id they belong to (`17.gif`, `118.jpg`,
+  …). The 7 stills were renamed `.jpeg` → `.jpg` and are stored in `gif/` on purpose: those exercises only
+  exist as a photo, and both the picker card (`thumb_url || gif_url`) and the media panel read `gif_url`.
+  `manifest.json` / `README.md` were left untouched — they are keyed by `dataset_id` and these rows have none —
+  and `sync-media.js` only ever mkdir/copies/rewrites those two files, never deletes, so the extra files are safe.
+- Pinned base — `d3e64b9…` → `fba44c3…` in `server.js` (`EXERCISE_MEDIA_FALLBACK_BASE`),
+  `frontend/lib/exercise-media.ts` and `scripts/export-exercise-library.js`. Neither Railway nor Vercel sets
+  `EXERCISE_MEDIA_BASE` / `NEXT_PUBLIC_EXERCISE_MEDIA_BASE`, so this constant *is* the base in production.
+- Schema — `migrations/023_backfill_exercise_media.sql` (+ `run-migration-023.js`, `npm run db:migrate-023`) is a
+  fill-only `UPDATE exercise_library … FROM (VALUES …)` over the 40 ids, guarded by two `DO`-block invariants:
+  the 40 rows carry a file named after their own id, and no row borrowed another id's numeric file. Idempotent
+  (`AND el.gif_file IS NULL`), no row added or removed, `thumb_file` untouched — and `exercise_library` has
+  `created_at` but no `updated_at`, so there is nothing else to stamp.
+- Manifest — `scripts/exercise-media/backfill-023.json` is the id → file list the runner validates, checks
+  against the media folder and snapshots into the backup; the SQL mirrors it.
+
+**Order used, and why.** Media repo push → pin bump + push (Railway and Vercel redeploy themselves) → migration.
+`gif_url` is composed as `${EXERCISE_MEDIA_BASE}/gif/<gif_file>`, so filling `gif_file` before the deploy would
+point every one of those rows at a SHA that does not contain the file yet.
+
+**Validation.**
+
+- Before any database write: `node --check` on the runner, a cross-check that the manifest, the SQL `VALUES` list
+  and the media folder agree (40 = 40 = 40, 33 gif + 7 jpg), and `npx tsc --noEmit` clean.
+- jsDelivr answers `200` for `gif/17.gif` and `gif/118.jpg` at the new SHA (and for an existing dataset file, so
+  the pin swap did not break the old set).
+- `--dry-run` and then the real run on staging and on production: rows with media `1317 → 1357`, rows without
+  **`85 → 45`**, catalog still `1402`, 40 filled, 0 conflicts, and both counters moved by exactly 40. The `DO`
+  guard passed on all four runs, and a second dry run reports `Nothing to update`.
+- The deployed API agrees: `GET /api/v1/exercises?search=` `hip thrust` / `búlgara` / `barra t` / `guillotina`
+  returns a `gif_url` pinned at `fba44c3` on every listed row (`#17`, `#20`, `#25`, `#43`, `#86`, `#118`, `#126`,
+  `#139`, …), and `GET /exercises/lookup?name=HIP THRUST EN MÁQUINA` answers `{exercise:{…}}` with
+  `gif_file: "17.gif"`.
+- Re-export (`node scripts/export-exercise-library.js --source=production`): `GIF: 1365 filas / 1364 archivos
+  únicos | Sin GIF: 45`, `Validación: OK (19/19)`, `gifs_no_encontrados: 0` and `gifs_en_disco OK (0)`. The 1364
+  unique files are the 1324 dataset pairs plus these 40.
+
+**Rollback.** `UPDATE exercise_library SET gif_file = NULL WHERE gif_file IN (id::text || '.gif', id::text ||
+'.jpg');` — the migration header carries it too — or re-point from `backups/exercise_media_023_<ts>.json`, written
+before each real run with the 40 pre-migration rows. The media repo commit can stay: nothing reads a file no row
+names.
+
+**Still open.**
+
+- `thumb_file` stays NULL on all 40, so the card plays the GIF (or the still photo) and the portrait thumbnail
+  falls back to it. There is no `ffmpeg` / `magick` / `sharp` on this machine, so still thumbnails for these rows
+  have to come from the pack itself in a later pass.
+- Three byte-identical pairs inside the files: `20.gif` == `43.gif` (BARRA T abierto vs cerrado), `50.gif` ==
+  `139.gif` (EXTENSIONES EN X vs EXTENSIÓN GUILLOTINA — probably one movement under two catalogue rows) and
+  `34.jpg` == `86.jpg` (búlgara contralateral vs búlgara). A 022-style merge is the follow-up if the catalogue
+  agrees they are the same exercise.
+- `Api-MVP/Gif/` is git-ignored now; the 40 media files were deleted from it after the push (md5-verified equal
+  to the published copies before the commit). Only the scratch `Nuevo Text Document.txt` (the original list of
+  the 85 rows without media) is left in it, for the owner to delete.
+- `frontend/data/exercise-gif-map.json` is still empty (0 keys) — nothing to update there: the dataset GIFs and
+  these 40 all come from `exercise_library.gif_file`.
+- The 40 rows still have no numbered instructions (`instructions_es` / `instruction_steps_es` stay NULL and the
+  export's `sin_instrucciones_es` is still 85): they have no dataset record to inherit them from. The *About* tab
+  shows the media and the muscle panel, with the static description map as its only text fallback. Writing those
+  steps is its own pass.
+
 **Deployed.** Pushed `747bb42..345e726` (the web commit `99207e9` plus this record) to `main` on
 2026-12-10; Railway redeployed on its own and `GET /api/v1/version` answers
 `build: 345e726…`, `startedAt 2026-12-10T20:05:04Z`. No migration was involved and none was run — the change

@@ -26,6 +26,9 @@ scripts/exercise-dataset/last-plan.json
 # Exercise library exports (CSV/JSON dumps of the live catalog, regenerated on demand)
 exports/
 
+# Scratch media drop: the 40 files of migration 023 live in Dupla-exercises-media/gif
+Gif/
+
 # Local tooling, scratch copies and secrets (never deployed)
 .expo
 frontend/tsconfig.tsbuildinfo
