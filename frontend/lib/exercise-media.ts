@@ -49,7 +49,7 @@ export function getExerciseGifUrl(exerciseName: string): string | null {
  * even when `NEXT_PUBLIC_EXERCISE_MEDIA_BASE` is not configured.
  */
 const DATASET_MEDIA_FALLBACK_BASE =
-  "https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@d3e64b9f1e1dab64150e81b845f0e30e88dd719a"
+  "https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@fba44c30a7b4db7a44fb1852e2e2dd3dd2413e77"
 
 const DATASET_MEDIA_BASE = (process.env.NEXT_PUBLIC_EXERCISE_MEDIA_BASE || DATASET_MEDIA_FALLBACK_BASE).replace(/\/+$/, "")
 

@@ -229,7 +229,7 @@ app.get('/api/v1/exercises/video', videoLookupLimiter, async (req, res) => {
 // `EXERCISE_MEDIA_BASE` overrides it (production may point at its own CDN and
 // local development uses `http://localhost:3001/media` with `EXERCISE_DATASET_DIR`).
 const EXERCISE_MEDIA_FALLBACK_BASE =
-  'https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@d3e64b9f1e1dab64150e81b845f0e30e88dd719a';
+  'https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@fba44c30a7b4db7a44fb1852e2e2dd3dd2413e77';
 
 const EXERCISE_MEDIA_BASE = String(process.env.EXERCISE_MEDIA_BASE || EXERCISE_MEDIA_FALLBACK_BASE)
   .replace(/\/+$/, '');
