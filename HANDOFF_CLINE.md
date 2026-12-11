@@ -1877,6 +1877,99 @@ touches no table, the same `is_unilateral` / `reps_left` / `reps_right` travel a
 redeploy: `GET /exercises?search=zancada&limit=3` → `200`, `GET /notifications` without a token → `401` (auth
 intact), and `https://duplagym.vercel.app` `/` and `/login` → `200`. The browser QA above is still owed.
 
+## 2026-12-11 — Still-first cards, the raw media base and migration 024
+
+**Why.** Migration 023 gave the forty legacy catalogue rows a GIF (or a still photo) but left `thumb_file` NULL, so
+`thumb_url` was NULL on every one of them and the fallback chain (`thumb_url || gif_url`) put the **animation** in
+the exercise picker grid: 180×180 GIFs of 50 KB – 1.5 MB each, in a list that shows a dozen at a time. The same
+forty rows also had no poster for the tall workout card, which therefore painted nothing until the whole GIF had
+arrived.
+
+**Two blockers came out of that.**
+
+- jsDelivr cannot serve this repository. `Dupla-exercises-media` is ~148 MB (1364 GIFs plus stills), well above
+  jsDelivr's 50 MB package limit, so every commit after `fba44c3` answers
+  `403 Package size exceeded the configured limit of 50 MB`; jsDelivr keeps serving the commit it had already
+  cached, which is precisely the one without the forty new files. `raw.githubusercontent.com` serves every file of
+  every commit (Fastly, CORS `*`, strong ETag), so the base moved there and nothing else changed: same
+  `/gif` + `/thumb` layout, same URL composer.
+- `thumb_file` could not simply be set: no stills existed, and this machine has no `ffmpeg` / ImageMagick. Sharp
+  (libvips, already installed for Next.js) decodes the first frame of a GIF, so the stills were generated locally
+  instead of hand-uploaded — no manual asset work was needed.
+
+**What shipped.**
+
+- Media — `thumb/<id>.jpg` for the forty rows (180×180 JPEG q80, `fit: contain` on white, ~2–5 KB each) in
+  commit `ed4119d1d4d4ec3d7c13275a0138dab5969aac42` of `vcmxs/Dupla-exercises-media`. The generator is
+  `scripts/exercise-media/make-thumbs-024.js` (verify-only by default, `--copy`, `--force`, `--media-dir`,
+  `--manifest`); it derives the id → file list from `backfill-023.json`, so a thumb is always named after the row
+  that owns the media file.
+- Pinned base — jsDelivr `fba44c3…` → raw `ed4119d…` in `server.js` (`EXERCISE_MEDIA_FALLBACK_BASE`),
+  `frontend/lib/exercise-media.ts` and `scripts/export-exercise-library.js`. Neither Railway nor Vercel sets
+  `EXERCISE_MEDIA_BASE` / `NEXT_PUBLIC_EXERCISE_MEDIA_BASE`, so this constant *is* the base in production.
+- Schema — `migrations/024_backfill_exercise_thumbs.sql` (+ `run-migration-024.js`, `npm run db:migrate-024`) is a
+  fill-only `UPDATE … SET thumb_file = <id>.jpg WHERE thumb_file IS NULL` over the same forty ids, with a `DO`
+  block that fails the transaction if a row does not end up owning its own `<id>.jpg` or if any row borrowed
+  another numeric still. `gif_file` is deliberately untouched: the GIF stays the card animation, the still is only
+  its poster. Manifest: `scripts/exercise-media/backfill-024.json` (40 entries + `mediaCommit`).
+- UI — `ExerciseReferenceButton` now renders two layers: the JPG always first (`decoding="async"`,
+  `loading="lazy"`), and the GIF as an absolutely-positioned overlay that fades in on `onLoad`. The overlay is
+  gated on `variant="thumb"` (the tall workout card only, not the 64×48 superset rows), on
+  `usePrefersReducedMotion()` (new `frontend/lib/use-prefers-reduced-motion.ts`, `useSyncExternalStore`, SSR
+  snapshot `false`) and on `isAnimatedGifUrl()` (new, in `frontend/lib/exercise-media.ts`) so the seven photo-only
+  exercises (`gif/118.jpg`) never try to animate. `animationReady` resets whenever the URL changes, so a new
+  exercise in the same slot cannot inherit the previous overlay.
+- Picker — `exercise-picker-sheet.tsx` reads `exercise.thumb_url` only. Safe because the audit below proves no
+  catalogue row has a GIF without a still.
+
+**Order used.** Media repo push (`ed4119d`) → pin bump + push (Railway and Vercel redeploy themselves) → migration.
+Filling `thumb_file` before the deploy would point forty rows at a SHA that did not contain the stills yet.
+
+**Validation.**
+
+- `npx tsc --noEmit` clean in `frontend/`. (`npm run lint` cannot run in this workspace: `eslint` is not in
+  `frontend/devDependencies`, so the script fails with "eslint no se reconoce" — pre-existing, unrelated to this
+  change.)
+- `node scripts/exercise-media/make-thumbs-024.js` (verify mode) reports all 40 stills present; the media repo HEAD
+  is `ed4119d Legacy catalog stills: first-frame thumbs for the 40 catalog rows`.
+- Raw URLs answer `200` with the right content type at the pinned SHA: `thumb/17.jpg` (`image/jpeg`, 4130 B),
+  `gif/17.gif` (`image/gif`, 1581606 B), `thumb/118.jpg`, `thumb/177.jpg`, `thumb/101.jpg`, plus the dataset pair
+  `thumb/0001-2gPfomN.jpg` / `gif/0001-2gPfomN.gif`, all with `Access-Control-Allow-Origin: *`.
+- Migration: `--dry-run` then real run on **staging** and **production** → rows with a still `1317 → 1357`, rows
+  without `85 → 45`, catalogue still `1402`, 40 filled, 0 conflicts, `gif_file` unchanged on all forty, and a
+  second run reports `Nothing to update — … Migration 024 is applied`.
+- Audit that the still-only picker loses nothing: on production,
+  `gif_file IS NOT NULL AND thumb_file IS NULL` = **0**, `thumb_file IS NOT NULL AND gif_file IS NULL` = 0,
+  both = 1357, neither = 45 (those 45 are the untouched legacy rows, half of the original 85, which had no media at
+  all and still show the dumbbell placeholder).
+
+**Rollback.** `UPDATE exercise_library SET thumb_file = NULL WHERE thumb_file IN (id::text || '.jpg');` — the
+migration header carries it too — or re-point the forty rows from `backups/exercise_thumbs_024_<ts>.json`, written
+before each real run. The media commit can stay: nothing reads a file no row names.
+
+**Deployed.** Pushed `8af05ed..bd494c5` to `main` on 2026-12-11; Railway and Vercel redeployed on their own and
+`GET /api/v1/version` answers `build: bd494c5ab7f4697a82cf476f6c81e8a4d42068c7` and
+`startedAt 2026-12-11T01:53:30Z`. Live checks after the redeploy:
+`GET /exercises?search=hip thrust&limit=3` returns
+`thumb_url` **and** `gif_url` on `raw.githubusercontent.com/vcmxs/Dupla-exercises-media/ed4119d…` for `#17`, `#25`
+and `#126`; `GET /exercises?search=contralateral` shows the photo-only `#118` with `gif_file`/`thumb_file` =
+`118.jpg` (so `isAnimatedGifUrl` keeps it a still) and `#94` with both NULL (one of the 45);
+`GET /exercises/lookup?name=SENTADILLA BÚLGARA (PARA CUÁDRICEPS)` returns both raw URLs, and
+`https://duplagym.vercel.app/login` answers `200`. The migration had already been applied, so the forty rows were
+waiting for this deploy to start composing `thumb_url`.
+
+**Still open.**
+
+- The remaining **45** catalogue rows have neither `gif_file` nor `thumb_file`; they keep the dumbbell placeholder
+  in the picker and the "no reference image" panel in the dialog. That is the tail of the original 85 and needs new
+  assets, not another migration.
+- Those same forty rows still have no numbered instructions (`instructions_es` / `instruction_steps_es` NULL) — the
+  pass recorded in the 023 section.
+- Browser QA is still owed on the real thing: a workout card (`HIP THRUST EN MÁQUINA`) must show the JPG instantly
+  and then fade in the GIF; `SENTADILLA BÚLGARA (PARA CUÁDRICEPS)` (photo-only, `gif/118.jpg`) must stay a still;
+  with *reduce motion* enabled in the OS nothing may animate; the superset rows and the picker grid must stay
+  still-only; and the *About* tab must keep playing the GIF.
+
 
 
 
