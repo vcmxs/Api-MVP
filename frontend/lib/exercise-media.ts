@@ -40,16 +40,22 @@ export function getExerciseGifUrl(exerciseName: string): string | null {
 
 /**
  * Base URL of the self-hosted dataset media (our own `Dupla-exercises-media`
- * repository served through jsDelivr, pinned to a commit SHA).
+ * repository, pinned to a commit SHA).
  *
  * The API already returns absolute `gif_url`/`thumb_url` built from the
  * backend's `EXERCISE_MEDIA_BASE`; this constant is only the fallback for
- * deployments that expose bare file names. The default is the pinned jsDelivr
- * mirror of the public `Dupla-exercises-media` repository, so the web works
- * even when `NEXT_PUBLIC_EXERCISE_MEDIA_BASE` is not configured.
+ * deployments that expose bare file names. The default is the pinned public
+ * mirror of `Dupla-exercises-media`, so the web works even when
+ * `NEXT_PUBLIC_EXERCISE_MEDIA_BASE` is not configured.
+ *
+ * raw.githubusercontent.com instead of jsDelivr on purpose: the media repository
+ * is ~148 MB, above jsDelivr's 50 MB package limit, so jsDelivr answers `403
+ * Package size exceeded the configured limit of 50 MB` for every commit after
+ * fba44c3 (it keeps serving only that cached commit, which lacks the forty
+ * thumbnails). raw serves every file of every commit, CORS included.
  */
 const DATASET_MEDIA_FALLBACK_BASE =
-  "https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@fba44c30a7b4db7a44fb1852e2e2dd3dd2413e77"
+  "https://raw.githubusercontent.com/vcmxs/Dupla-exercises-media/ed4119d1d4d4ec3d7c13275a0138dab5969aac42"
 
 const DATASET_MEDIA_BASE = (process.env.NEXT_PUBLIC_EXERCISE_MEDIA_BASE || DATASET_MEDIA_FALLBACK_BASE).replace(/\/+$/, "")
 
@@ -62,6 +68,17 @@ export function datasetMediaUrl(file: string | null | undefined, kind: "gif" | "
   return `${DATASET_MEDIA_BASE}/${folder}/${file.replace(/^\/+/, "")}`
 }
 
+/**
+ * True when a media URL points at an animated GIF rather than a still.
+ *
+ * `gif_file` is not a guarantee: seven of the forty legacy exercises only exist
+ * as a photo and are stored as `gif/118.jpg`. Those rows behave exactly like the
+ * dataset stills, so the cards must not try to animate them.
+ */
+export function isAnimatedGifUrl(url: string | null | undefined): boolean {
+  if (!url) return false
+  return /\.gif(?:[?#]|$)/i.test(url)
+}
 
 export function getExerciseDescription(exerciseName: string): string | null {
   const description = normalizedDescriptionMap.get(normalizeExerciseName(exerciseName))

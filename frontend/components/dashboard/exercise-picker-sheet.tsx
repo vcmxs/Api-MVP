@@ -133,8 +133,11 @@ function ExerciseCard({ exercise, accent, openReferenceLabel, onPick, onOpenRefe
   const [imageFailed, setImageFailed] = useState(false)
   const tint = ACCENTS[accent]
   const subtitle = exerciseCardSubtitle(exercise)
-  // Still first: the animated GIFs are 180×180 and heavy for a grid of cards.
-  const imageUrl = imageFailed ? null : exercise.thumb_url || exercise.gif_url
+  // Still only. Every catalog row has a thumbnail after migration 024, and the
+  // animated GIFs are 180×180 and up to 1.5 MB each — a grid of them is what made
+  // this screen feel slow. The GIF still plays in the workout card and the
+  // reference dialog.
+  const imageUrl = imageFailed ? null : exercise.thumb_url
 
   return (
     <div className="group relative">

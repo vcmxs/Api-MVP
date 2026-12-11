@@ -25,7 +25,11 @@ const ROOT = path.join(__dirname, '..');
 const DEFAULT_DATASET_DIR = process.env.EXERCISE_DATASET_DIR || 'C:/Users/admin/Documents/GitHub/exercises-dataset-main';
 const DEFAULT_MEDIA_DIR = 'C:/Users/admin/Documents/GitHub/Dupla-exercises-media';
 const DEFAULT_KEVIN_CSV = path.join(ROOT, 'Copia de BASE DE DATOS DE EJERCICIOS Kevin.csv');
-const JSDELIVR_BASE = 'https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@fba44c30a7b4db7a44fb1852e2e2dd3dd2413e77';
+// Media base used in the exported CSV/JSON. raw.githubusercontent.com instead of
+// jsDelivr on purpose: the media repository is ~148 MB, above jsDelivr's 50 MB
+// package limit, so jsDelivr only keeps serving the commit it cached before the
+// forty thumbnails of migration 024 were added.
+const MEDIA_BASE = 'https://raw.githubusercontent.com/vcmxs/Dupla-exercises-media/ed4119d1d4d4ec3d7c13275a0138dab5969aac42';
 // After migration 022 (CURL FEMORAL merged into LEG CURL TUMBADO) the database
 // holds one catalog row less; the dataset side is unchanged.
 const SNAPSHOT = { total: 1402, old: 164, new: 1238, orphans: 8, dataset: 1324 };
@@ -349,7 +353,7 @@ function buildDbRecord(row, datasetIdBuckets) {
         taxonomia_completa: taxonomiaCompleta,
         tiene_gif: Boolean(gifFile),
         gif_archivo: gifFile,
-        gif_url: gifFile ? `${JSDELIVR_BASE}/gif/${gifFile}` : '',
+        gif_url: gifFile ? `${MEDIA_BASE}/gif/${gifFile}` : '',
         gif_existe_disco: gifExiste,
         tiene_thumb: Boolean(thumbFile),
         thumb_archivo: thumbFile,
@@ -414,7 +418,7 @@ function buildOrphanRecord(entry, dbByNormName) {
         taxonomia_completa: Boolean(entry.body_part && entry.equipment && entry.target && entry.muscle_group && secundarios.length),
         tiene_gif: Boolean(gifFile),
         gif_archivo: gifFile,
-        gif_url: gifFile ? `${JSDELIVR_BASE}/gif/${gifFile}` : '',
+        gif_url: gifFile ? `${MEDIA_BASE}/gif/${gifFile}` : '',
         gif_existe_disco: gifExiste,
         tiene_thumb: Boolean(thumbFile),
         thumb_archivo: thumbFile,
@@ -615,7 +619,7 @@ async function main() {
             dataset_json: datasetFile,
             media_manifest: manifestFile,
             csv_kevin: KEVIN_CSV,
-            media_base: JSDELIVR_BASE,
+            media_base: MEDIA_BASE,
             columnas_csv: MASTER_HEADERS,
             reglas: {
                 id_app: 'ID primario de exercise_library. Inmutable. No renumerar ni reutilizar.',

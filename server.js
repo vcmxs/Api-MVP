@@ -135,7 +135,7 @@ app.use(express.json());
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Optional: serve the exercises-dataset media straight from disk (local dev or a
-// self-hosted deployment). Production pins a jsDelivr commit SHA in
+// self-hosted deployment). Production pins a media commit SHA in
 // EXERCISE_MEDIA_BASE instead; both bases expose the same `/gif` and `/thumb`
 // folders, so the URLs composed by withExerciseMedia() stay identical.
 // Mounted before the API rate limiter so thumbnails do not eat the request budget.
@@ -224,12 +224,20 @@ app.get('/api/v1/exercises/video', videoLookupLimiter, async (req, res) => {
 // stays light so the pickers can search/filter server side; the full record
 // (muscles, instructions, media) comes from /exercises/lookup.
 
-// Pinned jsDelivr mirror of the public `Dupla-exercises-media` repository. It is
-// only the default, so a fresh deploy serves media without any dashboard setup:
+// Pinned mirror of the public `Dupla-exercises-media` repository. It is only the
+// default, so a fresh deploy serves media without any dashboard setup:
 // `EXERCISE_MEDIA_BASE` overrides it (production may point at its own CDN and
 // local development uses `http://localhost:3001/media` with `EXERCISE_DATASET_DIR`).
+//
+// raw.githubusercontent.com instead of jsDelivr on purpose: the media repository
+// is ~148 MB, well above jsDelivr's 50 MB package limit, so jsDelivr refuses to
+// resolve any commit after fba44c3 (`403 Package size exceeded the configured
+// limit of 50 MB`) and only keeps serving the commit it had already cached —
+// precisely the commit that does not contain the forty thumbnails added in
+// ed4119d. raw serves every file of every commit (Fastly-backed, CORS `*`, strong
+// ETag), so `gif/` and `thumb/` resolve at one and the same commit.
 const EXERCISE_MEDIA_FALLBACK_BASE =
-  'https://cdn.jsdelivr.net/gh/vcmxs/Dupla-exercises-media@fba44c30a7b4db7a44fb1852e2e2dd3dd2413e77';
+  'https://raw.githubusercontent.com/vcmxs/Dupla-exercises-media/ed4119d1d4d4ec3d7c13275a0138dab5969aac42';
 
 const EXERCISE_MEDIA_BASE = String(process.env.EXERCISE_MEDIA_BASE || EXERCISE_MEDIA_FALLBACK_BASE)
   .replace(/\/+$/, '');

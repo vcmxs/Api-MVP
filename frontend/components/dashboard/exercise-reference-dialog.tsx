@@ -17,6 +17,7 @@ import { BackButton } from "./back-button"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useLanguage, useT } from "@/lib/i18n"
 import { formatLoad } from "@/lib/format"
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion"
 import {
   datasetMediaUrl,
   getExerciseDescription,
@@ -25,6 +26,7 @@ import {
   getYouTubeSearchUrl,
   getYouTubeVideoId,
   getYouTubeWatchUrl,
+  isAnimatedGifUrl,
   normalizeExerciseName,
 } from "@/lib/exercise-media"
 
@@ -114,9 +116,11 @@ function useExerciseRecord(exerciseName: string) {
     return () => { active = false }
   }, [exerciseName, language])
 
-  // Dataset media first (self-hosted), then the legacy static map.
-  // The GIF is 180×180 and heavy, so cards use the still JPG and only the
-  // dialog's media panel animates.
+  // Dataset media first (self-hosted), then the legacy static map. Both URLs are
+  // derived from the file names the API returns, so a row only needs `thumb_file`
+  // and `gif_file` filled — migration 024 completed the stills for the forty
+  // legacy rows. The card paints `thumbUrl` and, on the tall workout card only,
+  // fades `gifUrl` over it (see ExerciseReferenceButton).
   const gifUrl = record?.gif_url || datasetMediaUrl(record?.gif_file, "gif") || getExerciseGifUrl(exerciseName)
   const thumbUrl = record?.thumb_url || datasetMediaUrl(record?.thumb_file, "thumb")
 
@@ -615,8 +619,23 @@ export function ExerciseReferenceButton({ exerciseName, targetUserId, variant = 
   const [open, setOpen] = useState(false)
   const { recordLoading, gifUrl, thumbUrl } = useExerciseRecord(exerciseName)
   const isThumb = variant === "thumb"
-  // Cards use the light JPG still and only fall back to the GIF when a row has none.
+  const prefersReducedMotion = usePrefersReducedMotion()
+  const [animationReady, setAnimationReady] = useState(false)
+
+  // Two layers, still first. The still is a ~3.5 KB JPG that paints on the first
+  // frame, so every card shows a real image instead of an empty box; the GIF only
+  // fades in on top of it, and only where it is worth 600 KB:
+  //   · the tall card of the workout table (`variant="thumb"`), not the superset
+  //     rows, which are 64×48 and sit right next to each other;
+  //   · never for the seven photo-only exercises (`gif/118.jpg`);
+  //   · never when the OS asks for reduced motion.
   const stillUrl = thumbUrl || gifUrl
+  const animationUrl = isThumb && !prefersReducedMotion && isAnimatedGifUrl(gifUrl) ? gifUrl : null
+
+  useEffect(() => {
+    // A new exercise in the same slot must not inherit the previous overlay.
+    setAnimationReady(false)
+  }, [animationUrl])
 
   return (
     <>
@@ -630,7 +649,26 @@ export function ExerciseReferenceButton({ exerciseName, targetUserId, variant = 
           : "group relative h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#0a0a0f] transition hover:border-[#00ffff]/50 focus:outline-none focus:ring-2 focus:ring-[#00ffff]/50"}
       >
         {stillUrl ? (
-          <img src={stillUrl} alt="" loading="lazy" className="h-full w-full bg-black object-cover" />
+          <>
+            <img
+              src={stillUrl}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full bg-black object-cover"
+            />
+            {animationUrl && (
+              <img
+                src={animationUrl}
+                alt=""
+                aria-hidden
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setAnimationReady(true)}
+                className={`absolute inset-0 h-full w-full bg-black object-cover transition-opacity duration-500 ${animationReady ? "opacity-100" : "opacity-0"}`}
+              />
+            )}
+          </>
         ) : (
           <span className="flex h-full w-full items-center justify-center">
             {recordLoading ? <Loader2 className="h-4 w-4 animate-spin text-[#00ffff]" /> : <Dumbbell className="h-5 w-5 text-[#777]" />}
