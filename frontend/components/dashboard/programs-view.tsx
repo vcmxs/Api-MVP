@@ -1758,6 +1758,26 @@ function PlanDayEditorSheet({ open, title, exercises, onChange, onClose, trainee
   )
 }
 
+/**
+ * Swaps the values stored under `a` and `b` in a day-keyed map, dropping the key
+ * whose value was absent. Mirrors the way the weekly timeline swaps its slots, so
+ * a day move carries the override along and never leaves it behind under the
+ * source day.
+ */
+function swapMapKeys<T>(map: Map<number, T>, a: number, b: number): Map<number, T> {
+  const hasA = map.has(a)
+  const hasB = map.has(b)
+  if (!hasA && !hasB) return map
+  const next = new Map(map)
+  const valueA = map.get(a) as T
+  const valueB = map.get(b) as T
+  if (hasB) next.set(a, valueB)
+  else next.delete(a)
+  if (hasA) next.set(b, valueA)
+  else next.delete(b)
+  return next
+}
+
 function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
   plan: TrainingPlan; open: boolean; onOpenChange: (v: boolean) => void; onAssigned: () => void
 }) {
@@ -1866,7 +1886,15 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
     }
   }, [open, plan]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** Moves — or swaps — the workout sitting on `fromDay` into `toDay`. */
+  /**
+   * Moves — or swaps — the workout sitting on `fromDay` into `toDay`.
+   *
+   * `editedExercises` is keyed by day number as well, so the overrides have to
+   * travel with the routine: leaving them behind made the swapped day show the
+   * new workout's name over the pre-swap exercises, both in the day editor and
+   * in the payload `handleAssign` sends. `removeDay` already drops the day's
+   * override for the same reason.
+   */
   const moveSlot = (fromDay: number, toDay: number) => {
     if (fromDay === toDay) return
     setLocalSchedule(prev => {
@@ -1878,6 +1906,12 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
       else { next[toDay] = moving; delete next[fromDay] }
       return next
     })
+    setEditedExercises(prev => swapMapKeys(prev, fromDay, toDay))
+    // The editor cannot be open mid-drag today, but keeping these two day
+    // numbers aligned with the swap costs nothing and keeps the state coherent.
+    const swapDay = (day: number | null) => (day === fromDay ? toDay : day === toDay ? fromDay : day)
+    setExpandedDay(swapDay)
+    setPickerForCustomDay(swapDay)
     setDraggedDay(null)
   }
 
