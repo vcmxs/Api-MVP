@@ -1970,6 +1970,42 @@ waiting for this deploy to start composing `thumb_url`.
   with *reduce motion* enabled in the OS nothing may animate; the superset rows and the picker grid must stay
   still-only; and the *About* tab must keep playing the GIF.
 
+## Plan-day swap keeps the pre-swap exercises (2026-12-14)
+
+**Symptom.** While assigning a plan, dragging (or long-pressing) one day onto another changed the day's *name*
+but the day still showed the exercises it had before the swap; saving the assignment carried the new name with the
+old day's exercises.
+
+**Cause.** `AssignPlanModal` keeps two per-day structures, both keyed by ISO day number (1–7): `localSchedule`
+(the weekly timeline: workout id/name per day) and `editedExercises` (the coach's per-day exercise overrides,
+`Map<number, PlanDayExercise[]>`). `moveSlot` swapped only `localSchedule`. `editedExercises` takes priority over
+the slot's own workout in both consumers — the day editor render
+(`editedExercises.get(expandedDay) || workout?.exercises || ...`) and the assignment payload (`handleAssign`
+reads `editedExercises.get(dayKey)` for `exercises` while `name` comes from the swapped slot). Left under the
+source day, the override painted the pre-swap exercises under the new workout name. `removeDay` and the modal
+reset (the `useEffect` on `[open, plan]`) already kept the two in sync; `moveSlot` did not.
+
+**Fix.** `frontend/components/dashboard/programs-view.tsx`: new module-level helper
+`swapMapKeys<T>(map, a, b)` (swaps the values under the two keys and deletes the key whose value was absent, so a
+move onto a rest day carries the override to the destination and leaves no orphan). `moveSlot` now calls
+`setEditedExercises(prev => swapMapKeys(prev, fromDay, toDay))` and remaps `expandedDay` / `pickerForCustomDay`
+through the same `fromDay ↔ toDay` mapping (defensive: the day-editor sheet cannot be open mid-drag today).
+`removeDay`, the reset effect, `resolveWorkout` and `handleAssign` are untouched. Web-only: the mobile
+`AssignPlanScreen.js` has no day swap. No API, payload, schema or locale change.
+
+**Validation.** `npx tsc --noEmit` clean in `frontend/`. (`npm run lint` still cannot run in this workspace:
+`eslint` is not in `frontend/devDependencies` and there is no `eslint.config.*` — pre-existing, unrelated.)
+Browser QA still owed on the real flow: Planes → Asignar plan → edit a day (e.g. a rep count) → close → drag or
+long-press that day onto another day → reopen both days and confirm the name **and** exercises swapped and the
+*Edited* badge moved with the edited routine → assign and confirm the trainee's sessions match; also drop a day
+onto a rest day (override moves, source day empties).
+
+**Deployed.** Pushed `166db13..de430f8` to `main` on 2026-12-14; Railway and Vercel redeployed on their own.
+`GET /api/v1/version` answered `build: de430f8b534b731f9219b62ec89e62351d554667`, `startedAt
+2026-12-14T21:03:35.814Z` (previously `166db13…`, `2026-12-11T01:55:39.603Z`), and
+`https://duplagym.vercel.app/login` answered `200`.
+
+
 
 
 
