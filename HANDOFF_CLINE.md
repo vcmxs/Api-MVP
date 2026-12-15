@@ -2090,6 +2090,154 @@ change. The new exercise row added through *Editar rutina* (`CURL MARTILLO UNILA
 still offers no `⋮` because `buildRampUp` returns `null` without a load base; with a weight (plan 76, `20.00 kg`)
 it computes three ramp sets. Notes placement in superset rows was left as-is pending the follow-up decision.
 
+## Mood / wellbeing check-ins (2026-12-15)
+
+**What.** A per-trainee, coach-gated survey around the workout: a 5-emoji "¿Cómo te sientes?" before the
+first routine of the day (`pre`) and "¿Cómo te fue?" right after finishing a routine (`post`), each with an
+optional note (≤ 1000 chars). The coach flips it on per trainee from the trainee's page; **default OFF**, so
+every existing account behaves exactly as before until a coach opts someone in. Skipping stores nothing;
+re-answering the same routine + phase updates the stored row.
+
+**Backend (new).**
+- `migrations/025_mood_checkins.sql` — `users.mood_checkin_enabled BOOLEAN NOT NULL DEFAULT FALSE` plus the
+  `mood_checkins` table (`trainee_id`, `workout_plan_id`, `phase IN ('pre','post')`, `score` 1…5, `note`,
+  `checkin_date DATE`, `created_at`, `updated_at`, `UNIQUE (workout_plan_id, phase)`, indexes on
+  `(trainee_id, checkin_date)` and `checkin_date`). `checkin_date` is the **client's** local day, so reads
+  go through `TO_CHAR(checkin_date, 'YYYY-MM-DD')` and node-pg cannot shift the UTC-4 date by one.
+- `run-migration-025.js` — idempotent; `--dry-run` (DDL in a rolled-back transaction), `--production` (+
+  `CONFIRM_PROD_MIGRATION=YES`), `inspect()` prints the column, table, constraints and row counts before and
+  after; asserts the default is `FALSE` and the unique/check constraints exist. Mirrored in `db.js`'s
+  `initializeDatabase()` so a fresh database boots with the whole feature.
+- `models/MoodCheckin.js` — `isEnabled`, `setEnabled`, `findWorkoutPlan` (ownership), `upsert`,
+  `findByTrainee` (`date` / `from` / `to` / `limit`), `summaryForTraineesOnDate` (one query for the agenda),
+  plus the static validators `isValidDate`, `normalizeScore`, `normalizeNote` and `PHASES` / `MIN_SCORE` /
+  `MAX_SCORE` / `MAX_NOTE_LENGTH`.
+- `controllers/mood.controller.js` — `listCheckins` → `{ userId, enabled, checkins }`, `createCheckin`
+  (self-only: 403 unless `req.user.id === :userId`, plan must belong to that trainee), `setMoodCheckinEnabled`
+  (`{ enabled: boolean }`).
+- `routes/user.routes.js` — the three routes behind `authenticateToken` + `requireUserAccess()`, so the
+  linked coach, the trainee themself or an admin only.
+- `controllers/agenda.controller.js` — additive `mood: { enabled, pre, post }` on every agenda item,
+  batch-loaded for the day's trainees inside `try/catch`; a database without migration 025 degrades to
+  `mood: null` and the agenda still answers.
+
+**Web.** `frontend/components/dashboard/mood-checkin-sheet.tsx` — `moodFace()`, `MoodCheckinSheet` (survey),
+`MoodHistoryDialog` (timeline grouped by day, refetched on every open). `workouts-view.tsx` —
+`WorkoutDetailSheet` fetches `/users/:id/mood-checkins?date=<local>`, fires the pre-prompt once per local day
+per mount until a `pre` row exists, fires the post-prompt after a successful *Completar* unless a `post` row
+exists, and upserts the saved row into local state. The sheet's action row also carries a mood chip for the
+owner-trainee whenever the switch is on (*¿Cómo te sientes?* / *¿Cómo te fue?*, or the saved face + *Editar
+ánimo* once that phase has an answer) that reopens the same survey, so a skipped answer can still be given
+without reloading — `pre` while the routine is pending, `post` once it is completed. `workout-row.tsx` — the row is now a `div` wrapping the
+open `button` plus a sibling mood pill (pre → post faces, dashed badge when nothing yet); tapping the pill
+calls `onOpenMood` instead of opening the routine, so the pill never steals the row's open click.
+`today-workouts.tsx` hosts `MoodHistoryDialog` and passes `onOpenMood` for other-trainee rows.
+`trainee-detail.tsx` — new *Mood check-ins* card above *Assigned workouts* (optimistic `PATCH` switch, latest
+answer + *View history*), and the four `ActionButton` cards shrank to one-line pills in a 4-column grid.
+
+**Validation (2026-12-15).** `node --check` → `SYNTAX_OK` on `models/MoodCheckin.js`,
+`controllers/mood.controller.js`, `controllers/agenda.controller.js`, `routes/user.routes.js`,
+`run-migration-025.js`, `db.js`. `node tmp-mood-assert.js` (throwaway, deleted) → 25/25 on `isValidDate` (leap
+day, Feb 30, month 13, reversed, timestamp), `normalizeScore` (1, 5, `"3"`, 0, 6, 2.5, `"abc"`, null) and
+`normalizeNote` (trim, blank → null, 1000 ok / 1001 rejected, non-string). `node run-migration-025.js
+--dry-run` then the real run on **staging**: `users.mood_checkin_enabled boolean default false nullable=NO ·
+mood_checkins present · unique=yes phase_check=yes score_check=yes index=yes · rows=0`. `npx tsc --noEmit`
+clean in `frontend/`; `npx next build` → compiled, TypeScript clean, 16/16 pages.
+
+**Still open.** (1) ~~Production migration~~ — applied to production on 2026-12-15 (see *Deployed* at the end of this
+section). (2) Browser QA: toggle OFF → no prompt and no
+pill; toggle ON → pre prompt once per local day, skip stores nothing, post prompt once per completed routine,
+re-answer updates the row; pill faces and history dialog from both the agenda row and the trainee card;
+shrunken cards at mobile width; both locales. (3) No coach notification yet — a `pre` score ≤ 2 is a natural
+trigger through `services/notificationI18n.js`. (4) The pre-prompt de-dup is in-memory per mount
+(`prePromptedForRef`), so a reload re-prompts that day until a `pre` row is actually saved — the header mood
+chip below is the way back into the survey after skipping it.
+
+**Manual mood chip (2026-12-15 follow-up).** The automatic prompts fire once (pre per mount/local day, post on
+*Completar*), so a trainee who pressed *Saltar* had no way to answer until a reload — and the trainee's own
+agenda rows deliberately hide the coach's mood pill, so there was no manual entry at all. `WorkoutDetailSheet`
+now renders a chip in the action row (`showMoodCta`): owner-trainee only (`moodOwnerId != null`), only once
+`GET /users/:id/mood-checkins` reported `enabled: true`, and never while the prescription editor is open. It
+calls the existing `MoodCheckinSheet` with `phase = isCompleted ? "post" : "pre"` and, when local state already
+holds an answer for that plan + phase (`moodAnswer`), swaps the icon for `moodFace(score)` and the label for
+`mood.ctaEdit` (*Editar ánimo*) — saving is the same upsert the API already accepts, and `handleMoodSaved`
+updates the chip in place. New locale keys `mood.ctaPre` / `mood.ctaPost` / `mood.ctaEdit` in both `en.ts` and
+`es.ts`. No API, schema, payload or migration change; skipping still stores nothing.
+
+
+## Mood pill + trainee home entry point + unified history (2026-12-15, follow-up)
+
+**What.** Three UI changes on top of the mood check-ins, **frontend-only** (no API, schema, payload, migration or
+locale-shape change):
+
+- **Coach side — small pill instead of the card.** `trainee-detail.tsx` lost the large *Mood check-ins* card plus
+  its `handleToggleMood` / `moodSaving` / `moodError` state. The four action pills became five
+  (`grid-cols-2 sm:grid-cols-3 lg:grid-cols-5`); the new *Ánimo* pill (`#a78bfa`, latest answer's face or `Smile`,
+  dashed/faded through the new `ActionButton` `dimmed` prop while the switch is off, tooltip `cardHintOn/Off`)
+  opens `MoodHistoryDialog`.
+- **The switch moved into the history dialog.** `MoodHistoryDialog` gained `canToggle`, `enabled`,
+  `onEnabledChange`: a switch block at the top of the dialog calls the existing
+  `PATCH /users/:userId/mood-checkin-enabled` (optimistic, rolls back with `mood.toggleError`), and
+  `onEnabledChange` keeps the caller in sync. `trainee-detail.tsx` passes `canToggle` +
+  `enabled={moodEnabled}` + `onEnabledChange={setMoodEnabled}`; `today-workouts.tsx` seeds it from the agenda
+  row's `mood.enabled` and refetches the agenda when the switch is turned off.
+- **History: one card per day, two halves per routine, relative dates.** Rows are folded per day into a single
+  `rounded-xl` card, one block per routine with `grid-cols-2` halves titled *Antes de entrenar* / *Después de
+  entrenar* (`mood.phasePre` / `mood.phasePost` reworded): face + score label + note, or `mood.noAnswer` in a
+  dashed slot (`HistorySlot`). Day headers read `Hoy` / `Ayer`, the weekday name (`format(..., "EEEE")`) inside
+  the current week (`isSameWeek(..., { weekStartsOn: 1 })`), else `EEE d MMM yyyy`; comparisons use
+  `getLocalISOString()` (the trainee's local day, not UTC).
+- **Shared pill + shared form parts.** `MoodPill` (exported) paints the agenda row pill (`workout-row.tsx`,
+  visually unchanged; clickable → history). The home-only `emptyLabel` / purple `accent` props it briefly carried
+  were dropped again when the trainee's entry point became its own stat block. `MoodFaceGrid` / `MoodNoteInput` /
+  `MoodSaveButton` are shared by `MoodCheckinSheet` and the new dialog.
+- **Trainee home entry point — its own stat block.** `trainee-overview.tsx` adds
+  `GET /users/:id/mood-checkins?date=<local today>` to `fetchData` (silent fail) and renders **a separate card in
+  the *Quick Stats* grid**, the same shape as the routines counter (`Dumbbell`) and the day streak (`Flame`):
+  purple `#a78bfa` circle with the latest face (or `Smile`), the `pre → post` faces as the big value (or
+  `mood.homeCta` in purple while unanswered), the caption `mood.pillLabel` and a `ChevronRight`, the whole card
+  a button (`aria-haspopup="dialog"`, hover purple). It is the third card: full width under the other two on
+  phones (`col-span-2`) and a third column from `sm` (`sm:grid-cols-3`); it only renders when the coach's switch
+  is on and today has routines. Clicking opens the new `MoodCheckinDialog`: a prominent `mood.traineeIntro`
+  notice (the info is valuable to the coach so they can evaluate/adjust routines), then both halves (`pre` and
+  `post`) stacked as big boxes with the 5 faces, optional note and their own *Guardar*; the dialog stays open and
+  shows `mood.saved`. Both halves can be filled/edited at any time (the API does not restrict by routine status),
+  preload from today's rows, and a routine chip row appears when more than one routine is scheduled today
+  (default: first pending). Saved rows update the stat block in place through `onSaved`.
+- **Locales.** New keys in `frontend/locales/es.ts` / `en.ts`: `mood.pillLabel` (*Ánimo* / *Mood*), `homeCta`,
+  `traineeIntro`, `today`, `yesterday`, `noAnswer`, `saved`; `phasePre` / `phasePost` now read *Antes de
+  entrenar* / *Después de entrenar* (*Before workout* / *After workout*); `mood.scoreLabels` reworded to
+  *Muy mal / Mal / Normal / Bien / Genial* (*Very bad / Bad / Okay / Good / Great*) — same array shape.
+
+**Validation.** `npx tsc --noEmit` clean in `frontend/`; `npx next build` → compiled in 9.5 s, TypeScript clean,
+16/16 pages; the local `next start` on `:3000` restarted on the new build (`GET /dashboard` → `200`) and the
+served chunks carry `traineeIntro`, `pillLabel`, `homeCta`, `noAnswer`, *Antes de entrenar*, *Hoy* and *Ayer*
+(first build), plus *Muy mal* / *Very bad* and the purple mood-card hover in the second build — *Muy bajo* /
+*Very low* are gone from the bundle.
+
+**Still open.** Browser QA: coach pill → history with the switch, unified day cards and `HOY / AYER / LUNES`
+headers; trainee home *Ánimo* block → notice + fill/edit both halves → block updates faces without reload; coach
+agenda pill unchanged; both locales and mobile widths (mood card spans the row under routines + streak on
+phones).
+
+**Deployed 2026-12-15.** Rolled out in the order the schema change requires — migration first, then the code:
+`CONFIRM_PROD_MIGRATION=YES node run-migration-025.js --production --dry-run` on
+`mainline.proxy.rlwy.net:56505/railway` reported `users.mood_checkin_enabled missing · mood_checkins missing`
+before and `users.mood_checkin_enabled boolean default false nullable=NO · mood_checkins present ·
+unique=yes phase_check=yes score_check=yes index=yes · rows=0 invalid_score=0 invalid_phase=0` after (rolled
+back), then the same command without `--dry-run` committed it (`✅ Migration 025 completed`, `rows=0`). Pushed
+`f6a9a6c..370f0e7` to `main`: `838ce05` API + schema (`migrations/025_mood_checkins.sql`, `run-migration-025.js`,
+`db.js`, `models/MoodCheckin.js`, `controllers/mood.controller.js`, `controllers/agenda.controller.js`,
+`routes/user.routes.js`) and `370f0e7` web (the mood UI files and both locales). Railway redeployed on its own —
+`GET /api/v1/version` answers `build: 370f0e7e67c3ce43245c953ceff1748e1d096983`, `startedAt
+2026-12-15T21:57:26.965Z` (previously `f6a9a6c…`, `2026-12-15T20:15:38.136Z`). The three new routes now answer
+`401` unauthenticated where they answered `404` before (`GET|POST /api/v1/users/1/mood-checkins`, `PATCH
+/api/v1/users/1/mood-checkin-enabled`), `GET /api/v1/users/1/streak` and `GET /api/v1/agenda/today` still `401`,
+and `GET /api/v1/exercises` still `200`. Vercel serves the same commit: `https://duplagym.vercel.app/dashboard`
+and `/login` answer `200`, and the shared locale chunk (`135hpe8a_v1rg.js`) carries `traineeIntro`, `pillLabel`,
+`homeCta`, `noAnswer`, `Antes de entrenar`, `Muy mal`, `Very bad` and `Hoy`. Nothing was committed to mobile
+(`WEB_TO_MOBILE.md` rows updated in a docs-only commit).
+
 
 
 
