@@ -2056,6 +2056,40 @@ one on a machine exercise (2 chips) and one isolation exercise (1 chip); confirm
 the progress bar or the logged sets; confirm a cardio card and a superset member offer no menu; check both locales
 and the mobile widths.
 
+## Superset members get the `⋮`, the ramp strip and the animated thumbnail (2026-12-15, follow-up)
+
+**What.** Two gaps reported on a real session. Supersets (bi-series and 3+ chains) rendered neither the `⋮` menu nor
+the *series de aproximación* strip, and the GIF only appeared in the first block. This supersedes the "superset
+members render no menu" sentence above and the "GIF only on the tall card" rule of 2026-11-06.
+
+- `workouts-view.tsx` — `SupersetRowWrapper` renders `RampUpMenu` beside the compact `ExerciseReferenceButton` on
+  round 1 (`setNum === 1`, where the member header lives) and `RampUpPanel` right below that header, gated on
+  `setNum === 1 && !isCardio && rampUpOpen && hasRampUp(rampUp)`. The open state is `openRampUps:
+  Record<number, boolean>` in `SupersetSection`, keyed by exercise id, because each round mounts its own row. The
+  strip is outside `SetLogRow` and the block counters (`maxSets` / `totalRows` / `totalCompleted`), so the block
+  `x/y`, the ✓ toggles and `exercise_logs` are untouched. No API change: `GET /workout-plans/:id` already sent
+  `rampUp` for every exercise of the plan, superset members included.
+- `exercise-reference-dialog.tsx` — `animationUrl` no longer requires `variant === "thumb"`, so the compact 64×48
+  thumbnail of superset rows fades the GIF over the still exactly like the tall card. Still-first is kept, the seven
+  photo-only rows stay stills and `prefers-reduced-motion` still disables the overlay. One thumbnail per exercise
+  remains (round 1 of the block, not one per round) — the 2026-11-24 duplicate-thumbnail rule is unchanged.
+
+**Validation.** `npx tsc --noEmit` clean in `frontend/`; `npx next build` → 16/16 pages. No API, schema, payload,
+migration or locale change (`WEB_TO_MOBILE.md` not touched).
+
+**Still open.** Browser QA: open a session with a bi-serie and confirm each member's Ronda 1 shows `⋮` + animated
+GIF thumbnail, the strip appears between the member header and the notes/set table, the block `x/y` and the logged
+sets do not change, rondas 2-3 stay as they were, and a cardio member offers no menu; check both locales and mobile
+widths.
+
+**Deployed.** Pushed `ab4922e..b6d8591` to `main` on 2026-12-15; Railway and Vercel redeployed on their own.
+`GET /api/v1/version` answered `build: b6d8591ce9c42676af7d583ceabc442485c79ade`, `startedAt
+2026-12-15T20:14:41.633Z` (previously `ab4922e…`, `2026-12-15T15:18:03.030Z`), and
+`https://duplagym.vercel.app/login` answered `200`. Web-only change: no API, schema, payload, migration or locale
+change. The new exercise row added through *Editar rutina* (`CURL MARTILLO UNILATERAL`, `target_weight 0.00 kg`)
+still offers no `⋮` because `buildRampUp` returns `null` without a load base; with a weight (plan 76, `20.00 kg`)
+it computes three ramp sets. Notes placement in superset rows was left as-is pending the follow-up decision.
+
 
 
 
