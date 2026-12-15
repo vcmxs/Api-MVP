@@ -2005,6 +2005,57 @@ onto a rest day (override moves, source day empties).
 2026-12-14T21:03:35.814Z` (previously `166db13…`, `2026-12-11T01:55:39.603Z`), and
 `https://duplagym.vercel.app/login` answered `200`.
 
+## Warm-up ramp suggestions per exercise, on demand (2026-12-15)
+
+**What.** Every exercise card of a session (web `/dashboard`) can suggest its *series de aproximación*. A `⋮` menu
+beside the `3/4` badge opens a collapsible strip between the header and the column headers with `50% 30kg × 8`
+chips. Hidden on every open (component state, no storage), never persisted and never counted: `rowCount`,
+`completedCount`, the progress bar and the `exercise_logs` rows are untouched — the strip renders outside the
+`Array.from({ length: rowCount })` block. Superset members render no menu, and the menu renders nothing when the
+suggestion is `null`.
+
+**Formula (`utils/ramp-up.js`, pure).** Base load = `target_weight` when > 0; otherwise the trainee's last session
+of that exercise (grouped by `scheduled_date` + `workout_plan_id`, newest day then latest `completed_at`):
+`e1RM = peso × (1 + (reps + rirEff)/30)` with `rirEff` = logged `rir` (failure `-1` → 0), else `10 − rpe`, else 0,
+backed down to the planned reps and RIR (`B = e1RM / (1 + (R + rirObjetivo)/30)`, `rirObjetivo` = `rir` column or
+2). Plate stacks take the heaviest stack of the session with no Epley. Ladder: 3 sets `50%×8 / 70%×5 / 85%×3` for
+the first working exercise of the day or a heavy barbell compound, 2 sets `50%×8 / 75%×4` otherwise, 1 set `60%×8`
+for isolation groups (biceps, triceps, forearms, calves, abs, lower back, neck, adductors). Loads round **down** to
+2.5 kg / 5 lb / 1 plate, must strictly increase and stay below the base. Cardio, `CALENTAMIENTO`/`TERAPIA`/`Yoga`,
+warm-up names, or an uncomputable / too-light base return `null`.
+
+**API (additive).** `GET /workout-plans/:id` now returns `rampUp` per exercise:
+`{ source: 'target' | 'history', baseWeight, weightUnit, unilateral, sets: [{ percent, weight, reps }] }` or `null`.
+`models/Workout.js` adds `getProgressionBatch(userId, names, locale)` (one query for the whole plan, matching
+`lower(btrim(name))` on canonical or published translation — same rule as `getProgression`) and
+`findByIdWithExercises` now `LEFT JOIN`s `exercise_library` to expose the taxonomy (`muscle_category`,
+`muscle_group`, `body_part`, `equipment`, `target_muscle`). `controllers/workout.controller.js` wraps the batch in
+`try/catch`: any failure leaves every `rampUp` at `null` and the session sheet still loads. No migration, no schema
+change, no new endpoint; the API has no test script, so the formula is covered by `node scripts/check-ramp-up.js`
+(19 checks: schemes, rounding, kg/lb/plates, history base incl. RIR/RPE/failure/newest day, unilateral, plan wiring).
+
+**Web.** `frontend/lib/ramp-up.ts` (types + `hasRampUp` guard), `frontend/components/dashboard/ramp-up-menu.tsx`
+(`RampUpMenu` with the Radix `Popover` at `z-[300]`, `RampUpPanel` strip), `workouts-view.tsx`
+(`ExerciseSetSection`: `useState(false)`, menu after the badge, panel gated on `!isCardio && showRampUp &&
+hasRampUp(rampUp)`), locale keys `rampUpMenu`, `rampUpTitle`, `rampUpHint`, `rampUpFromHistory`, `rampUpPerSide`,
+`rampUpHide` in `en.ts` / `es.ts`. `WEB_TO_MOBILE.md` records the additive field for the mobile review.
+
+**Validation.** `node --check` on `utils/ramp-up.js`, `models/Workout.js`, `controllers/workout.controller.js`,
+`scripts/check-ramp-up.js`; `node scripts/check-ramp-up.js` → 19/19; `npx tsc --noEmit` clean in `frontend/`;
+`npx next build` → 16/16 pages. ESLint still has no config in this repo (pre-existing).
+
+**Deployed.** Pushed `e23f943..49dab85` to `main` on 2026-12-15; Railway and Vercel redeployed on their own.
+`GET /api/v1/version` answered `build: 49dab8529d3e8ef01073b32637a9f22bbf8e4e97`, `startedAt
+2026-12-15T15:15:53.363Z` (previously `e23f943…`, `2026-12-14T21:04:22.531Z`); `GET /workout-plans/1` without a
+token still answers `401`, `GET /coach-invites/NOPE12` answers `200 {"valid":false,"reason":"not_found"}`,
+`https://duplagym.vercel.app/login` answers `200`, and the `/dashboard` chunks served by Vercel
+(`0qdb2-2khd9hk.js` shared locales, `0dvr516rq57dm.js` route chunk) carry `rampUpTitle`.
+
+**Still open.** Browser QA on a real session: open `⋮` on a barbell compound with a `target_weight` and see 3 chips,
+one on a machine exercise (2 chips) and one isolation exercise (1 chip); confirm the strip does not change `3/4`,
+the progress bar or the logged sets; confirm a cardio card and a superset member offer no menu; check both locales
+and the mobile widths.
+
 
 
 
