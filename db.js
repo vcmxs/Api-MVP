@@ -103,6 +103,11 @@ const createTables = async () => {
     // rest day and never breaks the streak.
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS training_days SMALLINT[] NOT NULL DEFAULT '{1,2,3,4,5,6}'`);
 
+    // Mood check-ins (migrations/025_mood_checkins.sql): coach-controlled switch
+    // per trainee, default OFF. The rows themselves are created further down,
+    // next to the other workout tables, because they reference workout_plans.
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS mood_checkin_enabled BOOLEAN NOT NULL DEFAULT FALSE`);
+
     // Referral programme + subscription bookkeeping columns. These were added to
     // the live database out of band; keeping them here means a fresh bootstrap
     // matches production (see migrations/018_referral_and_discounted_payments.sql).
@@ -514,6 +519,23 @@ const createTables = async () => {
         UNIQUE(user_id, summary_date)
       )
     `);
+
+    // Mood check-ins (migration 025) — optional pre/post workout survey.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS mood_checkins (
+        id SERIAL PRIMARY KEY,
+        trainee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        workout_plan_id INTEGER NOT NULL REFERENCES workout_plans(id) ON DELETE CASCADE,
+        phase VARCHAR(4) NOT NULL CHECK (phase IN ('pre', 'post')),
+        score SMALLINT NOT NULL CHECK (score >= 1 AND score <= 5),
+        note TEXT,
+        checkin_date DATE NOT NULL DEFAULT CURRENT_DATE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (workout_plan_id, phase)
+      )
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_mood_checkins_trainee_date ON mood_checkins (trainee_id, checkin_date DESC)`);
 
     // Notifications table
     await client.query(`

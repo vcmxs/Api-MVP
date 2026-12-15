@@ -13,6 +13,7 @@
 // the caller's local day is compared as-is (no UTC conversion).
 
 const Workout = require('../models/Workout');
+const MoodCheckin = require('../models/MoodCheckin');
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -36,8 +37,13 @@ const roleOf = (user) => String(user?.role || '').toLowerCase();
  * `viewerId` is the signed-in user: `isMine` lets the UI mark the caller's own
  * routine (cyan icon, routine name as the primary label) without re-deriving
  * the identity on the client. Rows of other trainees lead with the trainee name.
+ *
+ * `mood` is additive (migrations/025_mood_checkins.sql): `{ enabled, pre, post }`
+ * per trainee for that day, where `pre`/`post` are `{ score, note }` or null.
+ * The coach's list paints a status pill from it; clients that don't know the
+ * field simply ignore it.
  */
-function toAgendaItem(row, viewerId) {
+function toAgendaItem(row, viewerId, mood = null) {
     const coachId = row.coach_id == null ? null : Number(row.coach_id);
     const traineeId = row.trainee_id == null ? null : Number(row.trainee_id);
 
@@ -56,6 +62,9 @@ function toAgendaItem(row, viewerId) {
         isCoachAssigned: coachId != null && coachId !== traineeId,
         isShared: row.shared_session_id != null,
         isMine: viewerId != null && traineeId === viewerId,
+        mood: mood
+            ? { enabled: mood.enabled === true, pre: mood.pre ?? null, post: mood.post ?? null }
+            : null,
     };
 }
 
@@ -89,9 +98,27 @@ exports.getTodayAgenda = async (req, res) => {
 
         const viewerId = req.user?.id == null ? null : Number(req.user.id);
         const rows = await Workout.findAgenda({ date, ...scope });
+        // Mood check-ins are attached per trainee (additive): the coach's list
+        // paints a status pill from `mood`, and the trainee's rows carry the
+        // same shape. One query for the whole day. A missing table (the
+        // migration not applied yet) must never take the agenda down, so the
+        // whole lookup degrades to `null` mood instead of failing the request.
+        let moodByTrainee = new Map();
+        try {
+            const traineeIds = [...new Set(
+                rows
+                    .map((row) => (row.trainee_id == null ? null : Number(row.trainee_id)))
+                    .filter((id) => Number.isInteger(id) && id > 0)
+            )];
+            moodByTrainee = await MoodCheckin.summaryForTraineesOnDate(traineeIds, date);
+        } catch (err) {
+            console.error('Agenda mood summary unavailable:', err.message);
+        }
         // `isMine` is resolved against the caller, not the row's coach_id: the
         // same plan is "mine" for its trainee and "someone else's" for a coach.
-        const workouts = rows.map((row) => toAgendaItem(row, viewerId));
+        const workouts = rows.map((row) =>
+            toAgendaItem(row, viewerId, moodByTrainee.get(Number(row.trainee_id)) ?? null)
+        );
         const completed = workouts.filter((w) => w.status === 'completed').length;
 
         res.json({

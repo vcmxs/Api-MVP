@@ -2,6 +2,7 @@
 const express = require('express');
 const router = express.Router();
 const userController = require('../controllers/user.controller');
+const moodController = require('../controllers/mood.controller');
 const upload = require('../config/upload');
 const { authenticateToken } = require('../middleware/auth');
 const { requireUserAccess } = require('../middleware/user-access');
@@ -14,6 +15,14 @@ router.get('/:userId/weight-history', authenticateToken, userController.getWeigh
 router.get('/:userId/training-days', authenticateToken, requireUserAccess(), userController.getTrainingDays);
 router.put('/:userId/training-days', authenticateToken, requireUserAccess(), userController.updateTrainingDays);
 router.get('/:userId/streak', authenticateToken, requireUserAccess(), userController.getStreakAttendance);
+
+// Mood check-ins (migrations/025_mood_checkins.sql). Reads follow the same
+// audience as training-days; the write itself is self-only, enforced in the
+// controller (a coach cannot answer in the trainee's name). The PATCH is the
+// coach's per-trainee switch, default OFF.
+router.get('/:userId/mood-checkins', authenticateToken, requireUserAccess(), moodController.listCheckins);
+router.post('/:userId/mood-checkins', authenticateToken, requireUserAccess(), moodController.createCheckin);
+router.patch('/:userId/mood-checkin-enabled', authenticateToken, requireUserAccess(), moodController.setMoodCheckinEnabled);
 
 // User profile routes
 router.get('/:userId', userController.getUserById);
