@@ -21,6 +21,13 @@
  *                        with the pre and post halves side by side; it also
  *                        carries the per-trainee enable/disable switch.
  *
+ *   `RoutineMoodBlock`   read-only pre/post halves of *one* routine, inside the
+ *                        routine sheet right under the action row (coach and
+ *                        trainee alike). "Per routine", not "per day": it reads
+ *                        `GET /users/:id/mood-checkins?workoutPlanId=` so the
+ *                        answers follow the plan even when they were stored on
+ *                        a different day than the routine's `scheduled_date`.
+ *
  * The whole feature is gated by the coach's per-trainee switch
  * (`users.mood_checkin_enabled`, default OFF — migrations/025_mood_checkins.sql).
  * Callers only mount these when that switch is on; the sheets themselves never
@@ -828,8 +835,8 @@ export function MoodHistoryDialog({
                         <p className="truncate text-xs font-bold text-white">{group.name}</p>
                       )}
                       <div className="grid grid-cols-2 gap-2">
-                        <HistorySlot phase="pre" entry={group.pre} />
-                        <HistorySlot phase="post" entry={group.post} />
+                        <MoodHalf phase="pre" entry={group.pre} />
+                        <MoodHalf phase="post" entry={group.post} />
                       </div>
                     </div>
                   ))}
@@ -843,8 +850,13 @@ export function MoodHistoryDialog({
   )
 }
 
-/** One half of a day's card: face + score + note, or the "no answer" hint. */
-function HistorySlot({ phase, entry }: { phase: MoodPhase; entry?: MoodCheckin }) {
+/**
+ * One half of a day's card: face + score + note, or the "no answer" hint.
+ * `answeredOn` is the already-formatted day the answer was stored on, shown only
+ * when it differs from the routine's own day (`RoutineMoodBlock`); the history
+ * dialog groups by day, so there the header already carries the date.
+ */
+export function MoodHalf({ phase, entry, answeredOn }: { phase: MoodPhase; entry?: MoodCheckin; answeredOn?: string | null }) {
   const { t } = useT()
   const isPre = phase === "pre"
   return (
@@ -870,10 +882,75 @@ function HistorySlot({ phase, entry }: { phase: MoodPhase; entry?: MoodCheckin }
           {entry.note && (
             <p className="mt-1 whitespace-pre-wrap break-words text-xs text-[#bbbbbb]">{entry.note}</p>
           )}
+          {answeredOn && (
+            <p className="mt-1 text-[10px] text-[#666666]">{t.mood.routineAnsweredOn.replace("{date}", answeredOn)}</p>
+          )}
         </>
       ) : (
         <p className="mt-2 text-xs text-[#555555]">{t.mood.noAnswer}</p>
       )}
+    </div>
+  )
+}
+
+interface RoutineMoodBlockProps {
+  /** This routine's `pre` answer, whichever day it was stored on. */
+  pre?: MoodCheckin | null
+  post?: MoodCheckin | null
+  /** The routine's own day (`scheduled_date`, `YYYY-MM-DD`): only used to flag answers stored on another day. */
+  scheduledDate?: string | null
+  /** The coach's per-trainee switch, as returned by the same read. */
+  enabled?: boolean
+  loading?: boolean
+}
+
+/**
+ * The routine sheet's mood block: this routine's pre/post answers, read-only,
+ * right under the action row. Semantics are "per routine" (the answer follows
+ * the plan, not the day the routine was scheduled for), so a routine done on
+ * another day still shows what the trainee answered for it, labelled with the
+ * day it was answered.
+ *
+ * Renders nothing while loading, when the coach's switch is off and there is
+ * nothing stored, or when there are no answers and the switch is off. When the
+ * switch is on but the routine has no answers yet it shows `mood.routineEmpty`.
+ * The caller hides it in edit mode.
+ */
+export function RoutineMoodBlock({ pre, post, scheduledDate, enabled, loading }: RoutineMoodBlockProps) {
+  const { t } = useT()
+  const { language } = useLanguage()
+  const dateLocale = language === "en" ? dateFnsEnUS : dateFnsEs
+
+  if (loading) return null
+  const hasAnswer = Boolean(pre || post)
+  if (!hasAnswer && enabled !== true) return null
+
+  const scheduledKey = scheduledDate ? String(scheduledDate).slice(0, 10) : null
+  const answeredOn = (entry?: MoodCheckin | null): string | null => {
+    if (!entry || !scheduledKey || entry.checkinDate === scheduledKey) return null
+    try {
+      return format(parseISO(`${entry.checkinDate}T00:00:00`), "EEE d MMM yyyy", { locale: dateLocale })
+    } catch {
+      return entry.checkinDate
+    }
+  }
+
+  return (
+    <div className="px-4 pb-3 sm:px-6">
+      <div className="rounded-xl border border-white/[0.08] bg-[#161b22] p-3">
+        <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+          <Smile className="h-3.5 w-3.5 text-[#00ffff]" aria-hidden="true" />
+          {t.mood.routineTitle}
+        </p>
+        {hasAnswer ? (
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <MoodHalf phase="pre" entry={pre ?? undefined} answeredOn={answeredOn(pre)} />
+            <MoodHalf phase="post" entry={post ?? undefined} answeredOn={answeredOn(post)} />
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-[#555555]">{t.mood.routineEmpty}</p>
+        )}
+      </div>
     </div>
   )
 }

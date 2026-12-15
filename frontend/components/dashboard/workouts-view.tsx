@@ -41,7 +41,7 @@ import { hasRampUp, type RampUp } from "@/lib/ramp-up"
 import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import { formatSetReps, isUnilateralExercise, repsPair } from "@/lib/unilateral"
 import { RepsPairField, UnilateralField } from "./reps-pair-field"
-import { MoodCheckinSheet, moodFace, type MoodCheckin, type MoodPhase } from "./mood-checkin-sheet"
+import { MoodCheckinSheet, RoutineMoodBlock, moodFace, type MoodCheckin, type MoodPhase } from "./mood-checkin-sheet"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -1308,6 +1308,18 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // arrives with the same read. `moodPrompt` is the survey currently open.
   const [moodStatus, setMoodStatus] = useState<{ enabled: boolean; checkins: MoodCheckin[] } | null>(null)
   const [moodPrompt, setMoodPrompt] = useState<{ phase: MoodPhase; workoutPlanId: number; workoutName: string } | null>(null)
+  // The routine's own mood answers, "per routine" (`?workoutPlanId=`), kept
+  // apart from `moodStatus` — that one holds *today's* rows and drives the
+  // pre/post prompts, this one is the read-only block under the action row and
+  // must show the answers whichever day they were stored on. Read for the
+  // plan's trainee by the trainee themself and by a coach (same audience as
+  // `GET /users/:id/mood-checkins`); `null` means "nothing to show".
+  const [routineMood, setRoutineMood] = useState<{
+    loading: boolean
+    enabled: boolean
+    pre: MoodCheckin | null
+    post: MoodCheckin | null
+  } | null>(null)
   // Which day already triggered the pre prompt, so closing and reopening a
   // routine (or skipping the survey) does not nag on every open.
   const prePromptedForRef = useRef<string | null>(null)
@@ -1375,6 +1387,50 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
     return () => { cancelled = true }
   }, [open, moodOwnerId])
 
+  // Whose answers the routine block reads: the plan's trainee (or `coach_id` for
+  // plans created before `trainee_id`), mirroring `sessionOwnerId` below —
+  // recomputed here because this hook runs before the sheet's early return. The
+  // trainee only reads their own; a coach reads whoever the plan belongs to, and
+  // a 403 (not linked, co-op session owned by another coach) just hides the block.
+  const routineMoodOwnerId = (() => {
+    if (me?.role !== "trainee" && me?.role !== "coach") return null
+    const ownerId =
+      rawDetail?.traineeId ?? rawDetail?.trainee_id ?? rawDetail?.coachId ?? rawDetail?.coach_id ?? workout?.ownerId
+    if (ownerId == null) return null
+    const numericId = Number(ownerId)
+    if (!Number.isInteger(numericId) || numericId <= 0) return null
+    if (me.role === "coach") return numericId
+    return me.id != null && String(ownerId) === String(me.id) ? numericId : null
+  })()
+
+  useEffect(() => {
+    if (!open || workout == null || routineMoodOwnerId == null) { setRoutineMood(null); return }
+    let cancelled = false
+    const planId = Number(workout.id)
+    setRoutineMood((prev) => (prev ? { ...prev, loading: true } : { loading: true, enabled: false, pre: null, post: null }))
+    // `?workoutPlanId=` narrows the read to this routine (at most two rows), so
+    // the answers follow the plan even when they were stored on another day.
+    apiFetch<{ enabled?: boolean; checkins?: MoodCheckin[] }>(
+      `/users/${routineMoodOwnerId}/mood-checkins?workoutPlanId=${planId}&limit=4`
+    )
+      .then((res) => {
+        if (cancelled) return
+        const rows = (Array.isArray(res?.checkins) ? res.checkins : []).filter(
+          (c) => String(c.workoutPlanId) === String(planId)
+        )
+        setRoutineMood({
+          loading: false,
+          enabled: res?.enabled === true,
+          pre: rows.find((c) => c.phase === "pre") ?? null,
+          post: rows.find((c) => c.phase === "post") ?? null,
+        })
+      })
+      // Optional context: a 403 (coach not linked to that owner), a 404 or a
+      // database without migration 025 hides the block instead of failing the sheet.
+      .catch(() => { if (!cancelled) setRoutineMood({ loading: false, enabled: false, pre: null, post: null }) })
+    return () => { cancelled = true }
+  }, [open, workout?.id, routineMoodOwnerId]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Pre-workout survey: before the first routine of the day. On the web a
   // routine is "started" by opening it to log sets, so that is the moment the
   // survey appears (non-blocking — skipping it only closes the dialog). "First
@@ -1401,6 +1457,17 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
       )
       return { ...base, checkins: [...rest, checkin] }
     })
+    // The routine block reads the same row (per routine), so a save from the
+    // chip, the prompt or the post-workout survey lands there without a second
+    // request.
+    if (workout && String(checkin.workoutPlanId) === String(workout.id)) {
+      setRoutineMood((prev) => {
+        const base = prev ?? { loading: false, enabled: true, pre: null, post: null }
+        return checkin.phase === "post"
+          ? { ...base, enabled: true, post: checkin }
+          : { ...base, enabled: true, pre: checkin }
+      })
+    }
   }
 
   const handleComplete = async () => {
@@ -1485,6 +1552,13 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
       : null
   const headerName = rawDetail?.name || workout.name || ""
   const headerDescription = rawDetail ? rawDetail.description : workout.description
+  // The routine's own day as `YYYY-MM-DD`, for the mood block: an answer stored on
+  // another day is labelled with the day it was answered on.
+  const routineMoodDateISO = rawDetail?.scheduledDate
+    ? String(rawDetail.scheduledDate).slice(0, 10)
+    : headerDate
+      ? getLocalISOString(headerDate)
+      : null
   // Whose session this is. Mirrors `sessionOwnerId()` in
   // middleware/plan-access.js: the trainee the plan belongs to, falling back to
   // `coach_id` for plans created before `trainee_id` existed (a coach's own
@@ -1740,6 +1814,20 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
               </div>
             )}
           </div>
+          {/* The routine's mood answers, read-only, right under the actions: the
+              coach's view of how the trainee felt before/after this session and
+              the trainee's own record. Per routine (not per day), so a routine
+              done on another day still shows what was answered for it. Hidden
+              while editing and whenever there is nothing to show. */}
+          {!loading && !loadFailed && !editing && routineMood && (
+            <RoutineMoodBlock
+              pre={routineMood.pre}
+              post={routineMood.post}
+              scheduledDate={routineMoodDateISO}
+              enabled={routineMood.enabled}
+              loading={routineMood.loading}
+            />
+          )}
           {/* A coach writing a trainee's session: say it plainly, once, above the
               content, so the numbers below are never read as the coach's own. */}
           {!isSessionOwner && canLogSets && (

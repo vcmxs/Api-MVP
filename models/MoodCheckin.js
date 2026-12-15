@@ -135,9 +135,13 @@ class MoodCheckin {
 
     /**
      * One trainee's check-ins, newest first.
-     * `date` is an exact day; `from`/`to` are an inclusive range. All optional.
+     *
+     * `date` is an exact day; `from`/`to` are an inclusive range; `workoutPlanId`
+     * narrows to one routine (its `pre` and `post` halves, at most two rows —
+     * the routine sheet's mood block reads exactly that, whichever day the
+     * answers were stored on). All optional.
      */
-    static async findByTrainee({ traineeId, date = null, from = null, to = null, limit = 50 }) {
+    static async findByTrainee({ traineeId, date = null, from = null, to = null, workoutPlanId = null, limit = 50 }) {
         const result = await pool.query(
             `SELECT mc.id,
                     mc.trainee_id,
@@ -155,11 +159,12 @@ class MoodCheckin {
                 AND ($2::date IS NULL OR mc.checkin_date = $2::date)
                 AND ($3::date IS NULL OR mc.checkin_date >= $3::date)
                 AND ($4::date IS NULL OR mc.checkin_date <= $4::date)
+                AND ($6::int IS NULL OR mc.workout_plan_id = $6::int)
               ORDER BY mc.checkin_date DESC,
                        CASE mc.phase WHEN 'post' THEN 0 ELSE 1 END,
                        mc.created_at DESC
               LIMIT $5`,
-            [traineeId, date, from, to, limit]
+            [traineeId, date, from, to, limit, workoutPlanId ?? null]
         );
         return result.rows.map(serialize);
     }

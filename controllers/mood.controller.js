@@ -42,15 +42,28 @@ function readDateParam(raw) {
     return { ok: true, value: trimmed };
 }
 
+/** Returns `{ ok, value }` — `value` is the positive integer or null when omitted. */
+function readPositiveIntParam(raw) {
+    if (raw == null || raw === '') return { ok: true, value: null };
+    if (typeof raw !== 'string' && typeof raw !== 'number') return { ok: false, value: null };
+    const trimmed = String(raw).trim();
+    if (!/^\d+$/.test(trimmed)) return { ok: false, value: null };
+    const value = Number.parseInt(trimmed, 10);
+    if (!Number.isInteger(value) || value <= 0) return { ok: false, value: null };
+    return { ok: true, value };
+}
+
 /**
- * GET /users/:userId/mood-checkins?date=YYYY-MM-DD&from=YYYY-MM-DD&to=YYYY-MM-DD&limit=50
+ * GET /users/:userId/mood-checkins?date=YYYY-MM-DD&from=YYYY-MM-DD&to=YYYY-MM-DD&workoutPlanId=123&limit=50
  * → { userId, enabled, checkins: [{ id, traineeId, workoutPlanId, workoutName,
  *      phase, score, note, checkinDate, createdAt, updatedAt }] }
  *
  * `enabled` is the coach's switch — the UI uses it to decide whether to prompt
  * and whether to paint a mood pill on the trainee's agenda row. `date` narrows
- * to one day; `from`/`to` are an inclusive range (the history dialog). Rows are
- * newest first.
+ * to one day; `from`/`to` are an inclusive range (the history dialog);
+ * `workoutPlanId` narrows to one routine (the routine sheet's mood block, so it
+ * shows that routine's `pre`/`post` answers even when they were stored on a
+ * different day than the routine's `scheduled_date`). Rows are newest first.
  */
 exports.listCheckins = async (req, res) => {
     const userId = parseUserId(req.params.userId);
@@ -67,6 +80,14 @@ exports.listCheckins = async (req, res) => {
             message: 'date, from and to must be valid calendar dates in YYYY-MM-DD format',
         });
     }
+    // Same camel/snake tolerance as `POST` (`workoutPlanId` | `workout_plan_id`).
+    const workoutPlanId = readPositiveIntParam(req.query?.workoutPlanId ?? req.query?.workout_plan_id);
+    if (!workoutPlanId.ok) {
+        return res.status(400).json({
+            error: 'Bad Request',
+            message: 'workoutPlanId must be a positive integer',
+        });
+    }
 
     try {
         const enabled = await MoodCheckin.isEnabled(userId);
@@ -78,6 +99,7 @@ exports.listCheckins = async (req, res) => {
             date: date.value,
             from: from.value,
             to: to.value,
+            workoutPlanId: workoutPlanId.value,
             limit: parseLimit(req.query?.limit),
         });
         res.json({ userId, enabled, checkins });

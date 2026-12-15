@@ -135,6 +135,9 @@ const en = {
     today: "Today",
     yesterday: "Yesterday",
     noAnswer: "No answer",
+    routineTitle: "Mood for this routine",
+    routineEmpty: "No mood check-in for this routine yet",
+    routineAnsweredOn: "Answered on {date}",
     saved: "Saved",
   },
 

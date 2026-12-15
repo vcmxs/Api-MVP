@@ -137,6 +137,9 @@ const es: TranslationKeys = {
     today: "Hoy",
     yesterday: "Ayer",
     noAnswer: "Sin respuesta",
+    routineTitle: "Ánimo de esta rutina",
+    routineEmpty: "Sin ánimo registrado para esta rutina",
+    routineAnsweredOn: "Respondido el {date}",
     saved: "Guardado",
   },
 
