@@ -326,12 +326,22 @@ class Workout {
                     COALESCE(t.name, e.name) AS display_name,
                     e.name AS name_snapshot,
                     t.instructions AS instructions_localized,
-                    t.instruction_steps AS instruction_steps_localized
+                    t.instruction_steps AS instruction_steps_localized,
+                    -- Catalog taxonomy: the ramp-up suggestion picks its 3/2/1
+                    -- scheme from the muscle group and the equipment. Additive
+                    -- columns, so every existing reader of e.* is unchanged.
+                    l.muscle_category,
+                    l.muscle_group,
+                    l.body_part,
+                    l.equipment,
+                    l.target_muscle
                FROM exercises e
                LEFT JOIN exercise_translations t
                       ON t.exercise_id = e.exercise_library_id
                      AND t.locale = $2
                      AND t.status = 'published'
+               LEFT JOIN exercise_library l
+                      ON l.id = e.exercise_library_id
               WHERE e.workout_plan_id = $1
               ORDER BY e.exercise_order`,
             [workoutPlanId, localeOrDefault(locale)]
@@ -1026,6 +1036,52 @@ class Workout {
                AND (lower(btrim(e.name)) = lower(btrim($2)) OR lower(btrim(t.name)) = lower(btrim($2)))
              ORDER BY el.completed_at ASC, wp.scheduled_date ASC, el.set_number ASC`,
             [userId, exerciseName, localeOrDefault(locale)]
+        );
+
+        return result.rows;
+    }
+
+    /**
+     * Logged sets of several exercises of one trainee in a single query.
+     *
+     * The ramp-up suggestion needs the last session of every exercise of a
+     * plan; asking `getProgression` once per row would be N round trips. The
+     * match is the same trimmed, case-insensitive comparison on the canonical
+     * snapshot or the published translation, so history is found whichever
+     * name the plan row is rendered with.
+     */
+    static async getProgressionBatch(userId, exerciseNames, locale = DEFAULT_LOCALE) {
+        const names = [...new Set(
+            (Array.isArray(exerciseNames) ? exerciseNames : [])
+                .map(name => String(name ?? '').trim().toLowerCase())
+                .filter(Boolean)
+        )];
+        if (names.length === 0) return [];
+
+        const result = await pool.query(
+            `SELECT
+                el.weight_used,
+                el.weight_unit,
+                el.reps_completed,
+                el.completed_at,
+                el.set_number,
+                el.rpe,
+                el.rir,
+                TO_CHAR(wp.scheduled_date, 'YYYY-MM-DD') AS scheduled_date,
+                wp.id AS workout_plan_id,
+                btrim(e.name) AS canonical_name,
+                btrim(t.name) AS localized_name
+             FROM exercise_logs el
+             JOIN exercises e ON el.exercise_id = e.id
+             JOIN workout_plans wp ON e.workout_plan_id = wp.id
+             LEFT JOIN exercise_translations t
+                    ON t.exercise_id = e.exercise_library_id
+                   AND t.locale = $3
+                   AND t.status = 'published'
+             WHERE wp.trainee_id = $1
+               AND (lower(btrim(e.name)) = ANY($2::text[]) OR lower(btrim(t.name)) = ANY($2::text[]))
+             ORDER BY el.completed_at ASC, wp.scheduled_date ASC, el.set_number ASC`,
+            [userId, names, localeOrDefault(locale)]
         );
 
         return result.rows;

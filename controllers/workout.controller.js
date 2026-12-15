@@ -3,6 +3,7 @@ const Workout = require('../models/Workout');
 const NotificationController = require('./notification.controller');
 const pool = require('../config/database');
 const { resolveExerciseLocale } = require('../utils/exercise-language');
+const { buildRampUps, groupHistoryRows } = require('../utils/ramp-up');
 
 /**
  * Load types accepted in `weight_unit`. `plates` stores a machine plate count
@@ -319,6 +320,24 @@ exports.getWorkoutPlanById = async (req, res) => {
                     (SELECT name FROM users WHERE id = $2) AS coach_name`,
             [workout.trainee_id, workout.coach_id]
         );
+
+        // Series de aproximación: derived from the prescription and the trainee's
+        // own history (one batch query for the whole plan). Additive and best
+        // effort — a failure here must never keep the session sheet from
+        // loading, so the field simply falls back to null for every exercise.
+        let rampUps = workout.exercises.map(() => null);
+        try {
+            const historyNames = workout.exercises.flatMap(ex => [ex.name, ex.display_name, ex.name_snapshot]);
+            const historyRows = await Workout.getProgressionBatch(
+                workout.trainee_id,
+                historyNames,
+                exerciseLocale(req)
+            );
+            rampUps = buildRampUps(workout.exercises, groupHistoryRows(historyRows));
+        } catch (rampError) {
+            console.error('Ramp-up suggestion error:', rampError);
+        }
+
         res.json({
             id: workout.id.toString(),
             traineeId: workout.trainee_id.toString(),
@@ -335,7 +354,7 @@ exports.getWorkoutPlanById = async (req, res) => {
             startedAt: workout.started_at,
             completedAt: workout.completed_at,
             logs: allLogs, // Feed it directly to root for legacy UI logic
-            exercises: workout.exercises.map(ex => ({
+            exercises: workout.exercises.map((ex, index) => ({
                 id: ex.id.toString(),
                 name: ex.display_name ?? ex.name,
                 nameCanonical: ex.name_snapshot ?? ex.name,
@@ -357,6 +376,9 @@ exports.getWorkoutPlanById = async (req, res) => {
                 repsRight: ex.reps_right ?? null,
                 targetDistance: ex.target_distance,
                 targetDuration: ex.target_duration,
+                // Warm-up ramp suggestion (never persisted; `null` when there is
+                // nothing to suggest). Purely additive field for the clients.
+                rampUp: rampUps[index] ?? null,
                 logs: allLogs
                     .filter(l => l.exercise_id === ex.id)
                     .map(log => ({

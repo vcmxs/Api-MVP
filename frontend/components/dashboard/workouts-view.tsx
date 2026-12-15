@@ -36,6 +36,8 @@ import type { RawNotification } from "@/lib/notifications"
 import { getNotificationTarget } from "@/lib/notification-target"
 import { usePreviousSessionLogs, type PreviousSession } from "@/lib/use-last-session-history"
 import { PreviousSessionChips, PreviousSessionDetail } from "./previous-session-chips"
+import { RampUpMenu, RampUpPanel } from "./ramp-up-menu"
+import { hasRampUp, type RampUp } from "@/lib/ramp-up"
 import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import { formatSetReps, isUnilateralExercise, repsPair } from "@/lib/unilateral"
 import { RepsPairField, UnilateralField } from "./reps-pair-field"
@@ -172,6 +174,12 @@ interface ApiExercise {
   targetDistance?: number
   targetDuration?: number
   exerciseOrder?: number
+  /**
+   * Warm-up ramp suggested by the API (`utils/ramp-up.js`): derived per request
+   * from the prescription and the trainee's last session, never persisted.
+   * Absent on older payloads, `null` when there is nothing to suggest.
+   */
+  rampUp?: RampUp | null
   logs?: ApiSetLog[]
 }
 
@@ -1119,6 +1127,11 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
   const completedCount = countCompletedSets(exercise.logs, rowCount)
   const targetWeight = exercise.target_weight ?? exercise.targetWeight
   const isCardio = !!(exercise.is_cardio || exercise.isCardio)
+  // The suggestion panel is opt-in and starts hidden on every open (no storage):
+  // it is a warm-up helper, not part of the prescription, and it never adds a
+  // row to this table or to the `3/4` counter.
+  const [showRampUp, setShowRampUp] = useState(false)
+  const rampUp = exercise.rampUp ?? null
   // One request fills the "Anterior" cell of every set — load, effort and popup.
   const previous = usePreviousSessionLogs(exercise.name, workoutDate, traineeId)
   const { t } = useT()
@@ -1150,6 +1163,12 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
             >
               {completedCount}/{rowCount}
             </span>
+            <RampUpMenu
+              rampUp={rampUp}
+              open={showRampUp}
+              onToggle={() => setShowRampUp(value => !value)}
+              exerciseName={exercise.name}
+            />
           </div>
           <p className="mt-0.5 text-xs text-[#555555]">
             {t.workouts?.target || "Target:"} {exercise.sets} {t.traineeDetail?.sets || "sets"} × {unilateral ? `${targetPair.left}/${targetPair.right}` : exercise.reps} {t.traineeDetail?.reps || "reps"}
@@ -1166,6 +1185,11 @@ function ExerciseSetSection({ exercise, workoutId, workoutDate, coachId, trainee
           </div>
         </div>
       </div>
+
+      {/* Warm-up ramp suggestion (opt-in through the ⋮ menu) */}
+      {!isCardio && showRampUp && hasRampUp(rampUp) && (
+        <RampUpPanel rampUp={rampUp} onClose={() => setShowRampUp(false)} />
+      )}
 
       {/* Column headers */}
       {!isCardio && (

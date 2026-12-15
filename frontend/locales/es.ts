@@ -455,6 +455,14 @@ const es: TranslationKeys = {
     previousSessionOn: "Registrada el {date}",
     previousSessionTap: "Ver todas las series de la sesión anterior",
     previousSessionNoEffort: "En esa sesión no se registró RPE/RIR.",
+    // Sugerencia de series de aproximación de una tarjeta de ejercicio, a demanda
+    // (el menú ⋮ junto al `3/4`). Se calcula en cada petición y no se guarda.
+    rampUpMenu: "Opciones del ejercicio",
+    rampUpTitle: "Series de aproximación",
+    rampUpHint: "Sugerencia · RIR ≥ 5 · no cuenta en tu progreso",
+    rampUpFromHistory: "Calculadas desde tu última sesión",
+    rampUpPerSide: "/lado",
+    rampUpHide: "Ocultar series de aproximación",
     assignTo: "Asignar a Cliente",
     statusCompleted: "COMPLETADA",
     statusInProgress: "EN CURSO",

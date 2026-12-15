@@ -453,6 +453,14 @@ const en = {
     previousSessionOn: "Recorded {date}",
     previousSessionTap: "See every set of the previous session",
     previousSessionNoEffort: "That session had no RPE/RIR recorded.",
+    // Warm-up ramp suggestion of an exercise card, on demand (the ⋮ menu beside
+    // the `3/4` badge). Derived per request and never persisted.
+    rampUpMenu: "Exercise options",
+    rampUpTitle: "Warm-up sets",
+    rampUpHint: "Suggestion · RIR ≥ 5 · not counted in your progress",
+    rampUpFromHistory: "Based on your last session",
+    rampUpPerSide: "/side",
+    rampUpHide: "Hide warm-up sets",
     assignTo: "Assign to Client",
     statusCompleted: "COMPLETED",
     statusInProgress: "IN PROGRESS",
