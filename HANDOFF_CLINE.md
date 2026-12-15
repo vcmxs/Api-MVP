@@ -2239,6 +2239,75 @@ and `/login` answer `200`, and the shared locale chunk (`135hpe8a_v1rg.js`) carr
 (`WEB_TO_MOBILE.md` rows updated in a docs-only commit).
 
 
+## Routine mood block in the routine sheet (2026-12-15, follow-up)
+
+**What.** The routine detail sheet (`WorkoutDetailSheet`) now carries a read-only **Ánimo de esta rutina** card right
+under the action row (estado + mood chip + *Registrar series* + *Editar rutina* + *Eliminar*), for the trainee and for
+the coach: that routine's `pre` / `post` answers (face, score label, note), or `Sin ánimo registrado para esta rutina`
+when the coach's switch is on and the routine has no answers yet. Semantics are **per routine**, not per day: the
+answers follow the plan (`GET /users/:id/mood-checkins?workoutPlanId=`), so a routine done on another day still shows
+what was answered for it, labelled `Respondido el {date}` / `Answered on {date}` whenever the stored `checkin_date`
+differs from the routine's `scheduled_date`. With the switch off the block renders only when there is something stored;
+with no answers and the switch off it renders nothing. Hidden while the sheet is `loading` / `loadFailed` / `editing`.
+
+**API (additive, no migration).** `GET /users/:userId/mood-checkins` accepts an optional `workoutPlanId` (also
+`workout_plan_id`) positive integer; anything else answers `400 { message: 'workoutPlanId must be a positive integer' }`.
+Without the parameter the response is identical to before. `models/MoodCheckin.js#findByTrainee` gained the optional
+`workoutPlanId` filter (`AND ($6::int IS NULL OR mc.workout_plan_id = $6::int)`, params
+`[traineeId, date, from, to, limit, workoutPlanId]`); `controllers/mood.controller.js` reads it through the new
+`readPositiveIntParam()` helper. **The upsert is untouched**: `UNIQUE (workout_plan_id, phase)` still overwrites
+`checkin_date` when the same routine is answered again on another day, and the block reports the stored day.
+
+**Web.** `mood-checkin-sheet.tsx`: the private `HistorySlot` became the exported `MoodHalf` (same markup, plus an
+optional `answeredOn` line; the history dialog's day cards already carry the date in the header); new exported
+`RoutineMoodBlock({ pre, post, scheduledDate, enabled, loading })` renders the card (`rounded-xl border
+border-white/[0.08] bg-[#161b22]`, `Smile` + `mood.routineTitle`, two-column `MoodHalf` grid, `mood.routineEmpty`
+otherwise). `workouts-view.tsx`: `WorkoutDetailSheet` keeps its today-scoped `moodStatus` fetch (the pre/post prompts,
+`prePromptedForRef` and the header mood chip assume it only holds today's rows) **untouched** and adds its own
+`routineMood` state (`{ loading, enabled, pre, post } | null`) plus a `useEffect([open, workout?.id,
+routineMoodOwnerId])` fetching `GET /users/${owner}/mood-checkins?workoutPlanId=${planId}&limit=4`, filtering rows by
+plan id. `routineMoodOwnerId` mirrors `sessionOwnerId` (`trainee_id`, falling back to `coach_id` / `workout.ownerId`)
+and is computed before the sheet's early return: the plan's trainee for a coach, only their own plan for a trainee;
+`admin` and everyone else get `null`. A 403 (coach not linked to that owner, co-op session owned by another coach), a
+404 or a network failure hides the block silently instead of failing the sheet. `handleMoodSaved` also patches
+`routineMood`, so a save from the chip, the automatic prompt or the post-workout survey shows up without a second
+request. `routineMoodDateISO` (`rawDetail.scheduledDate` sliced to `YYYY-MM-DD`, else `getLocalISOString(headerDate)`)
+is what the block compares against to print `answeredOn`.
+
+**Locales.** `mood.routineTitle` (*Ánimo de esta rutina* / *Mood for this routine*), `mood.routineEmpty` (*Sin ánimo
+registrado para esta rutina* / *No mood check-in for this routine yet*), `mood.routineAnsweredOn` (*Respondido el
+{date}* / *Answered on {date}*) in both `en.ts` and `es.ts`.
+
+**Out-of-day sessions — analysis (no behaviour change).** There is no validation of `completed_at` against
+`scheduled_date`; `GET /trainees/:id/workout-plans` returns every plan whatever its date; *Hoy* matches
+`scheduled_date` exactly; the coach's agenda mood pill only shows for trainees with a routine scheduled that day; and
+the mood upsert key `UNIQUE (workout_plan_id, phase)` means re-answering the same routine on another day moves the
+row's `checkin_date`. Known limitations of completing a routine on a day other than its `scheduled_date`, documented on
+purpose instead of "fixed" here: (1) the pre/post prompts re-fire on the new day (the today fetch no longer sees the
+old row); (2) the header chip shows *responder* again for that phase; (3) saving moves the row to the new day, so the
+previous day's `pre`/`post` disappears from the history — only the latest answer per phase is ever stored; (4) the
+coach gets no agenda mood pill on a day with no scheduled routine. The routine mood block is immune to the date drift
+because it reads by plan and prints the stored day.
+
+**Validation (2026-12-15).** `node --check models/MoodCheckin.js controllers/mood.controller.js` → `SYNTAX_OK`.
+Throwaway harness (mock of the model, deleted) on `listCheckins` → 11/11: `workoutPlanId` and `workout_plan_id`
+forwarded as `12`, omitted → `null`, response shape `{ userId, enabled, checkins }` intact, and `abc` / `0` / `-1` /
+`1.5` / `12abc` / `" "` all answered `400 workoutPlanId must be a positive integer`; `date=2026-02-31` still `400`.
+`cd frontend && npx tsc --noEmit` clean. Browser QA still to do: coach on a trainee's routine with answers (with and
+without a day mismatch), trainee on their own routine, switch on + no answers → `routineEmpty`, switch off → absent,
+editing → hidden, routine moved to another day still showing its own answers with the real date.
+
+**Deployed.** Pushed `0457589..4d2fda3` to `main` on 2026-12-15; Railway and Vercel redeployed on their own.
+`GET /api/v1/version` answered `build: 4d2fda3f098adac8bc5ccb6d2399267aa8b81508`,
+`startedAt 2026-12-15T22:30:36.112Z` (previously `0457589af0b540e40361815525ed83cd98b8e284`,
+`2026-12-15T21:59:05.118Z`), and `GET /users/1/mood-checkins`, `?workoutPlanId=abc` and `?workoutPlanId=1` all answer
+`401` without a token (the route still resolves and the new query neither routes nor crashes). The `/dashboard` bundle
+served by `duplagym.vercel.app` carries the new UI: locale chunk `133nt8221hg5l.js` contains `mood.routineEmpty`,
+`mood.routineAnsweredOn` and `"Mood for this routine"`, and the app chunk `09x7qexwp6-nf.js` contains
+`workoutPlanId`. No migration was involved (the API change is additive and reads an existing column). Browser QA of
+the card on the deployed site is still pending.
+
+
 
 
 
