@@ -8,6 +8,7 @@ import { apiFetch } from "@/lib/api"
 import { useLanguage, useT } from "@/lib/i18n"
 import { cn, getLocalISOString } from "@/lib/utils"
 import { WorkoutRow, type AgendaWorkout } from "./workout-row"
+import { MoodHistoryDialog } from "./mood-checkin-sheet"
 
 interface AgendaResponse {
   date: string
@@ -50,6 +51,9 @@ export function TodayWorkouts({ onOpenWorkout, onViewAll, reloadKey = 0 }: Today
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
+  // Which trainee's mood history the pill opened (migrations/025_mood_checkins.sql).
+  // `enabled` seeds the switch painted inside the dialog.
+  const [moodHistoryFor, setMoodHistoryFor] = useState<{ id: number; name: string; enabled: boolean } | null>(null)
 
   const reload = useCallback(() => setRefreshKey((n) => n + 1), [])
 
@@ -167,12 +171,42 @@ export function TodayWorkouts({ onOpenWorkout, onViewAll, reloadKey = 0 }: Today
                   // routine name has to stay the headline.
                   labelMine={workouts.some((w) => w.isMine !== true)}
                   onOpen={onOpenWorkout ? () => onOpenWorkout(workout) : undefined}
+                  onOpenMood={
+                    workout.isMine
+                      ? undefined
+                      : () => {
+                          const id = Number(workout.traineeId)
+                          if (Number.isFinite(id)) {
+                            setMoodHistoryFor({
+                              id,
+                              name: workout.traineeName,
+                              enabled: workout.mood?.enabled === true,
+                            })
+                          }
+                        }
+                  }
                 />
               ))}
             </div>
           </>
         )}
       </div>
+
+      {/* Opened from the mood pill on a row; loads on every open, so the list
+          is fresh after a trainee answers. Carries the trainee's switch too;
+          turning it off refetches the agenda so the pill state stays in sync. */}
+      <MoodHistoryDialog
+        open={moodHistoryFor != null}
+        onOpenChange={(next) => { if (!next) setMoodHistoryFor(null) }}
+        traineeId={moodHistoryFor?.id ?? null}
+        traineeName={moodHistoryFor?.name}
+        canToggle
+        enabled={moodHistoryFor?.enabled}
+        onEnabledChange={(enabled) => {
+          setMoodHistoryFor((prev) => (prev ? { ...prev, enabled } : prev))
+          if (!enabled) reload()
+        }}
+      />
     </section>
   )
 }

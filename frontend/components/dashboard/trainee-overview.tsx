@@ -11,6 +11,12 @@ import {
   type StreakSummary,
 } from "@/lib/streaks"
 import { StreaksModal } from "./streaks-modal"
+import {
+  MoodCheckinDialog,
+  moodFace,
+  type MoodCheckin,
+  type MoodDialogWorkout,
+} from "./mood-checkin-sheet"
 import { 
   Dumbbell, 
   Flame, 
@@ -20,7 +26,8 @@ import {
   Clock, 
   Award,
   ChevronRight,
-  AlertTriangle
+  AlertTriangle,
+  Smile
 } from "lucide-react"
 
 /** Attendance window requested for the streak: plenty for the "record" figure. */
@@ -48,6 +55,11 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
   // response, which is why the card shows "--" instead of a 0 it cannot back up.
   const [streak, setStreak] = useState<{ trainingDays: number[]; trainedDates: string[] } | null>(null)
   const [streakOpen, setStreakOpen] = useState(false)
+  // Mood check-ins (migrations/025_mood_checkins.sql): the coach's switch for
+  // this trainee, today's answers and the dialog opened from the mood stat block.
+  const [moodEnabled, setMoodEnabled] = useState(false)
+  const [moodToday, setMoodToday] = useState<MoodCheckin[]>([])
+  const [moodDialogOpen, setMoodDialogOpen] = useState(false)
   
   const expiryDays = calculateExpiry(user?.coachSubscriptionEndDate ?? user?.coach_subscription_end_date)
   const isExpired = expiryDays !== null && expiryDays < 0
@@ -107,6 +119,19 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
       }
     } catch (e) {}
 
+    try {
+      // Today's mood answers + the coach's switch for this trainee. A server
+      // without the table answers 404, which just keeps the pill hidden.
+      const mRes = await apiFetch<{ enabled?: boolean; checkins?: MoodCheckin[] }>(
+        `/users/${user.id}/mood-checkins?date=${dateStr}`
+      )
+      setMoodEnabled(mRes?.enabled === true)
+      setMoodToday(Array.isArray(mRes?.checkins) ? mRes.checkins : [])
+    } catch (e) {
+      setMoodEnabled(false)
+      setMoodToday([])
+    }
+
   }, [user?.id])
 
   useEffect(() => {
@@ -131,6 +156,40 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
   )
 
   const todayStr = getLocalISOString()
+
+  // Today's routines drive the mood stat block: it only shows when the coach
+  // turned the switch on and there is a routine of today to answer for. With
+  // several routines the block reads the first pending one; the dialog lets
+  // the trainee pick.
+  const todayWorkouts = useMemo(
+    () => workouts.filter((w) => typeof w?.scheduledDate === "string" && w.scheduledDate.startsWith(todayStr)),
+    [workouts, todayStr]
+  )
+  const moodWorkouts: MoodDialogWorkout[] = useMemo(
+    () => todayWorkouts.map((w) => ({
+      id: Number(w.id),
+      name: String(w.name ?? ""),
+      completed: w.status === "completed",
+    })),
+    [todayWorkouts]
+  )
+  const moodFocusPlanId = todayWorkouts.length > 0
+    ? Number((todayWorkouts.find((w) => w.status !== "completed") ?? todayWorkouts[0]).id)
+    : null
+  const moodFocusPre = moodFocusPlanId == null
+    ? undefined
+    : moodToday.find((c) => c.workoutPlanId === moodFocusPlanId && c.phase === "pre")
+  const moodFocusPost = moodFocusPlanId == null
+    ? undefined
+    : moodToday.find((c) => c.workoutPlanId === moodFocusPlanId && c.phase === "post")
+  // Same faces the coach sees on the agenda pill; with no answer yet the block
+  // invites the trainee in with `mood.homeCta`.
+  const moodPreFace = moodFace(moodFocusPre?.score)
+  const moodPostFace = moodFace(moodFocusPost?.score)
+  const moodFaces = moodPreFace && moodPostFace ? `${moodPreFace} → ${moodPostFace}` : moodPreFace || moodPostFace
+  const moodHasAnswer = moodFaces !== ""
+  const showMoodCta = moodEnabled && todayWorkouts.length > 0
+
   const todaysWorkout = workouts.find(w => w.scheduledDate?.startsWith(todayStr) && w.status !== 'completed') || 
                         workouts.filter(w => new Date(w.scheduledDate) >= new Date() && w.status !== 'completed')
                                 .sort((a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime())[0]
@@ -200,7 +259,7 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
       </div>
 
       {/* Quick Stats */}
-      <div className="grid grid-cols-2 gap-4">
+      <div className={cn("grid grid-cols-2 gap-4", showMoodCta && "sm:grid-cols-3")}>
         <div className="flex items-center gap-4 rounded-2xl border border-white/[0.08] bg-[#161b22] p-5">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#00ffff]/10">
             <Dumbbell className="h-6 w-6 text-[#00ffff]" />
@@ -234,6 +293,36 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
           </div>
           <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-[#555] transition-colors group-hover:text-[#00ffff]" />
         </button>
+        {/* Mood: its own stat block, same shape as the routines and streak
+            cards, opening the before/after dialog. Shown only when the coach's
+            switch is on and there is a routine today to answer for. */}
+        {showMoodCta && (
+          <button
+            type="button"
+            onClick={() => setMoodDialogOpen(true)}
+            aria-haspopup="dialog"
+            aria-label={t.mood.pillLabel}
+            title={t.mood.pillLabel}
+            className={cn(
+              "group col-span-2 flex items-center gap-4 rounded-2xl border border-white/[0.08] bg-[#161b22] p-5 text-left sm:col-span-1",
+              "transition-colors hover:border-[#a78bfa]/40 hover:bg-[#a78bfa]/[0.06]",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a78bfa]/60"
+            )}
+          >
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#a78bfa]/10 text-2xl leading-none">
+              {moodHasAnswer
+                ? <span aria-hidden="true">{moodPostFace || moodPreFace}</span>
+                : <Smile className="h-6 w-6 text-[#a78bfa]" />}
+            </div>
+            <div className="min-w-0">
+              {moodHasAnswer
+                ? <p className="text-2xl font-bold text-white leading-none mb-1">{moodFaces}</p>
+                : <p className="mb-1 text-sm font-bold leading-tight text-[#c4b5fd]">{t.mood.homeCta}</p>}
+              <p className="text-[10px] font-bold uppercase tracking-wider text-[#888888]">{t.mood.pillLabel}</p>
+            </div>
+            <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-[#555] transition-colors group-hover:text-[#a78bfa]" />
+          </button>
+        )}
       </div>
 
       {/* Featured Workout */}
@@ -365,6 +454,24 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
               trainingDays,
               trainedDates: current?.trainedDates ?? [],
             }))
+          }
+        />
+      )}
+
+      {/* Trainee's own mood entry point: both halves (before / after training)
+          in one dialog, opened from the mood stat block. The saved row updates
+          the block in place, no reload needed. */}
+      {user?.id && (
+        <MoodCheckinDialog
+          open={moodDialogOpen}
+          onOpenChange={setMoodDialogOpen}
+          traineeId={user.id}
+          workouts={moodWorkouts}
+          onSaved={(checkin) =>
+            setMoodToday((prev) => [
+              ...prev.filter((c) => !(c.workoutPlanId === checkin.workoutPlanId && c.phase === checkin.phase)),
+              checkin,
+            ])
           }
         />
       )}

@@ -6,7 +6,7 @@ import {
   CheckCircle2, Clock, ClipboardList,
   ChevronRight, Users, Loader2, AlertCircle,
   Calendar, CalendarDays, RefreshCw, Pencil, RotateCcw, Check, Lock,
-  LayoutList, ChevronLeft, Zap, User
+  LayoutList, ChevronLeft, Zap, User, Smile
 } from "lucide-react"
 import { AssignWorkoutModal } from "./assign-workout-modal"
 import { BackButton } from "./back-button"
@@ -41,6 +41,7 @@ import { hasRampUp, type RampUp } from "@/lib/ramp-up"
 import { countCompletedSets, logsBySetNumber, maxLoggedSet } from "@/lib/set-logs"
 import { formatSetReps, isUnilateralExercise, repsPair } from "@/lib/unilateral"
 import { RepsPairField, UnilateralField } from "./reps-pair-field"
+import { MoodCheckinSheet, moodFace, type MoodCheckin, type MoodPhase } from "./mood-checkin-sheet"
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
@@ -1302,6 +1303,14 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // sheet from review into logging — no second layer on top of the first.
   const [loggingWorkoutId, setLoggingWorkoutId] = useState<number | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  // Mood check-in (migrations/025_mood_checkins.sql). Only the owner-trainee is
+  // ever prompted: answers are self-service and the coach's per-trainee switch
+  // arrives with the same read. `moodPrompt` is the survey currently open.
+  const [moodStatus, setMoodStatus] = useState<{ enabled: boolean; checkins: MoodCheckin[] } | null>(null)
+  const [moodPrompt, setMoodPrompt] = useState<{ phase: MoodPhase; workoutPlanId: number; workoutName: string } | null>(null)
+  // Which day already triggered the pre prompt, so closing and reopening a
+  // routine (or skipping the survey) does not nag on every open.
+  const prePromptedForRef = useRef<string | null>(null)
 
   // Scroll progress (0 → 1 over the first 72px) is written straight into a CSS
   // variable on the scroll container. The sticky header reads it with
@@ -1332,9 +1341,67 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   }, [])
 
   useEffect(() => {
-    if (!open || !workout) { setRawDetail(null); setLoadFailed(false); setEditing(false); setLoggingWorkoutId(null); return }
+    if (!open || !workout) { setRawDetail(null); setLoadFailed(false); setEditing(false); setLoggingWorkoutId(null); setMoodPrompt(null); return }
     fetchDetail(workout.id)
   }, [open, workout?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The trainee the sheet belongs to, when that trainee is the signed-in user.
+  // Coaches and an admin opening someone else's routine get `null` and never
+  // fetch or prompt — the API would reject their write anyway.
+  const moodOwnerId = (() => {
+    if (me?.role !== "trainee" || me?.id == null) return null
+    const ownerId = rawDetail?.traineeId ?? rawDetail?.trainee_id
+    if (ownerId == null) return null
+    return String(ownerId) === String(me.id) ? Number(ownerId) : null
+  })()
+
+  useEffect(() => {
+    if (!open || moodOwnerId == null) { setMoodStatus(null); return }
+    // Only the owner's own rows are fetched, and only after the plan landed
+    // (so `moodOwnerId` is a real trainee and not the header fallback).
+    let cancelled = false
+    const today = getLocalISOString()
+    apiFetch<{ enabled?: boolean; checkins?: MoodCheckin[] }>(
+      `/users/${moodOwnerId}/mood-checkins?date=${today}&limit=40`
+    )
+      .then((res) => {
+        if (cancelled) return
+        setMoodStatus({
+          enabled: res?.enabled === true,
+          checkins: Array.isArray(res?.checkins) ? res.checkins : [],
+        })
+      })
+      .catch(() => { if (!cancelled) setMoodStatus(null) })
+    return () => { cancelled = true }
+  }, [open, moodOwnerId])
+
+  // Pre-workout survey: before the first routine of the day. On the web a
+  // routine is "started" by opening it to log sets, so that is the moment the
+  // survey appears (non-blocking — skipping it only closes the dialog). "First
+  // of the day" is simply "no pre row stored for today yet"; the date is the
+  // browser's local day, exactly like the agenda's `scheduled_date` compare.
+  useEffect(() => {
+    if (!open || moodOwnerId == null || !moodStatus?.enabled || !workout) return
+    const key = `${getLocalISOString()}:pre`
+    if (prePromptedForRef.current === key) return
+    if (moodStatus.checkins.some((c) => c.phase === "pre")) return
+    prePromptedForRef.current = key
+    setMoodPrompt({
+      phase: "pre",
+      workoutPlanId: Number(workout.id),
+      workoutName: rawDetail?.name || workout.name || "",
+    })
+  }, [open, moodOwnerId, moodStatus, workout, rawDetail?.name])
+
+  const handleMoodSaved = (checkin: MoodCheckin) => {
+    setMoodStatus((prev) => {
+      const base = prev ?? { enabled: true, checkins: [] as MoodCheckin[] }
+      const rest = base.checkins.filter(
+        (c) => c.id !== checkin.id && !(c.workoutPlanId === checkin.workoutPlanId && c.phase === checkin.phase)
+      )
+      return { ...base, checkins: [...rest, checkin] }
+    })
+  }
 
   const handleComplete = async () => {
     if (!workout || !rawDetail) return
@@ -1382,6 +1449,19 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
       // The caller's row/agenda pill has to stop saying Pending now, not when the
       // sheet closes — completing is the one write that changes its status.
       onWorkoutUpdated?.(workout.id)
+      // Post-workout survey: only the owner-trainee, only when the coach turned
+      // it on, and only if this routine has no post answer yet. Non-blocking —
+      // the session is already saved by the time the dialog opens.
+      const hasPost = moodStatus?.checkins.some(
+        (c) => c.phase === "post" && String(c.workoutPlanId) === String(workout.id)
+      )
+      if (moodOwnerId != null && moodStatus?.enabled && !hasPost) {
+        setMoodPrompt({
+          phase: "post",
+          workoutPlanId: Number(workout.id),
+          workoutName: rawDetail?.name || workout.name || "",
+        })
+      }
     } catch (e) {
       alert(e instanceof Error ? e.message : t.workouts.completeError)
     } finally {
@@ -1476,6 +1556,19 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
   // closed — the API answers 409 because deleting erases the history instead of
   // correcting it.
   const showDelete = canEditWorkout && !isCompleted && Boolean(onDelete)
+  // Manual entry to the survey. The automatic prompts fire once (the pre one
+  // per mount and local day, the post one on *Completar*), so a trainee who
+  // skipped one had no way back without reloading. This chip reopens the same
+  // sheet for the owner-trainee whenever the coach's switch is on: `pre`
+  // before the routine is completed, `post` after — and editing an existing
+  // answer is the same upsert the API already accepts.
+  const moodPhase: MoodPhase = isCompleted ? "post" : "pre"
+  const moodAnswer =
+    moodStatus?.checkins.find(
+      (c) => c.phase === moodPhase && String(c.workoutPlanId) === String(workout.id)
+    ) ?? null
+  const showMoodCta =
+    !loading && !loadFailed && !editing && moodOwnerId != null && moodStatus?.enabled === true
   // The plan handed to the editor. Only its name/description/date travel back
   // unchanged — this sheet retunes the prescription, it does not rename the
   // routine.
@@ -1573,10 +1666,34 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
                 `ml-auto` inside `flex-wrap` the second action wrapped onto a line of
                 its own and the *Editar rutina* chip drifted downwards, so on a wide
                 sheet the order looked random. Here the order is fixed —
-                write → edit → delete — and the group wraps as a unit (`w-full` on
-                mobile, so the actions drop below the status chips together). */}
-            {(reviewMode || (canEditWorkout && !editing) || showDelete) && (
+                mood → write → edit → delete — and the group wraps as a unit (`w-full`
+                on mobile, so the actions drop below the status chips together). */}
+            {(showMoodCta || reviewMode || (canEditWorkout && !editing) || showDelete) && (
               <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+                {/* The trainee's way back into the survey after skipping it: the
+                    automatic prompts only fire once. Same dialog, resolved by the
+                    routine: `pre` while pending, `post` once completed. */}
+                {showMoodCta && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMoodPrompt({
+                        phase: moodPhase,
+                        workoutPlanId: Number(workout.id),
+                        workoutName: rawDetail?.name || workout.name || "",
+                      })
+                    }
+                    title={moodAnswer ? t.mood.ctaEdit : moodPhase === "pre" ? t.mood.ctaPre : t.mood.ctaPost}
+                    className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#00ffff]/40 bg-[#00ffff]/10 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#00ffff] transition-colors hover:bg-[#00ffff]/20"
+                  >
+                    {moodAnswer ? (
+                      <span aria-hidden="true">{moodFace(moodAnswer.score)}</span>
+                    ) : (
+                      <Smile className="h-3 w-3" />
+                    )}
+                    {moodAnswer ? t.mood.ctaEdit : moodPhase === "pre" ? t.mood.ctaPre : t.mood.ctaPost}
+                  </button>
+                )}
                 {/* Somebody else's routine opens read-only; this is the one step
                     that turns the same sheet into the session the coach writes. */}
                 {reviewMode && (
@@ -1762,6 +1879,18 @@ export function WorkoutDetailSheet({ workout, open, onOpenChange, onWorkoutUpdat
           </div>
         )}
       </SheetContent>
+      {/* Mounted beside the sheet content so a routine opened from a
+          notification gets the same pre/post surveys. Portalled by Radix, so
+          it floats above the sheet and skipping it only closes the dialog. */}
+      <MoodCheckinSheet
+        open={moodPrompt != null}
+        onOpenChange={(next) => { if (!next) setMoodPrompt(null) }}
+        phase={moodPrompt?.phase ?? "pre"}
+        traineeId={moodOwnerId}
+        workoutPlanId={moodPrompt?.workoutPlanId ?? null}
+        workoutName={moodPrompt?.workoutName}
+        onSaved={handleMoodSaved}
+      />
     </Sheet>
   )
 }

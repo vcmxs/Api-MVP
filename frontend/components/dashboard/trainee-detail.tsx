@@ -5,10 +5,11 @@ import {
   ArrowLeft, BarChart3, Apple, MessageCircle, CreditCard, Plus,
   ChevronDown, ChevronUp, Dumbbell, Mail, Phone,
   Building, User, Loader2, ChevronRight, ChevronLeft,
-  LayoutList, CalendarDays, UserMinus, Trash2,
+  LayoutList, CalendarDays, UserMinus, Trash2, Smile,
 } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { AssignWorkoutModal } from "./assign-workout-modal"
+import { MoodHistoryDialog, moodFace, type MoodCheckin } from "./mood-checkin-sheet"
 import { ManageSubscriptionModal } from "./manage-subscription-modal"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
@@ -195,6 +196,13 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
   const [workouts, setWorkouts] = useState<ApiWorkout[]>([])
   const [notes, setNotes] = useState<ApiNote[]>([])
   const [workoutsLoading, setWorkoutsLoading] = useState(false)
+  // Mood check-ins (migrations/025_mood_checkins.sql). The coach's pill opens
+  // the history dialog, which now carries the per-trainee switch; the trainee's
+  // dashboard reads exactly the same flag. `GET .../mood-checkins?limit=1`
+  // returns the switch alongside the newest row, so one request feeds the pill.
+  const [moodEnabled, setMoodEnabled] = useState(false)
+  const [moodLatest, setMoodLatest] = useState<MoodCheckin | null>(null)
+  const [moodHistoryOpen, setMoodHistoryOpen] = useState(false)
   const [notesExpanded, setNotesExpanded] = useState(false)
   const [showAllTraineeNotes, setShowAllTraineeNotes] = useState(false)
   const [assignOpen, setAssignOpen] = useState(false)
@@ -234,6 +242,15 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
     apiFetch<ApiNote[]>(`/users/${trainee.id}/notes`)
       .then((data) => setNotes(Array.isArray(data) ? data : []))
       .catch(() => setNotes([]))
+
+    // Mood switch + newest answer for the pill. A server without migration 025
+    // answers 404 here, which just leaves the switch off.
+    apiFetch<{ enabled?: boolean; checkins?: MoodCheckin[] }>(`/users/${trainee.id}/mood-checkins?limit=1`)
+      .then((data) => {
+        setMoodEnabled(data?.enabled === true)
+        setMoodLatest(Array.isArray(data?.checkins) && data.checkins[0] ? data.checkins[0] : null)
+      })
+      .catch(() => { setMoodEnabled(false); setMoodLatest(null) })
   }, [trainee.id])
 
   // Unlink this trainee from the signed-in coach (removes the coach_trainee row)
@@ -413,12 +430,26 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Left column */}
         <div className="space-y-6 lg:col-span-2">
-          {/* Action buttons */}
-          <div className="grid grid-cols-2 gap-4">
-            <ActionButton icon={<BarChart3 className="h-5 w-5" />} label={t.traineeDetail.progression} color="#00ffff" onClick={() => onOpenProgression?.({ id: trainee.id, name: trainee.name })} />
-            <ActionButton icon={<Apple className="h-5 w-5" />} label={t.traineeDetail.nutrition} color="#00ff88" onClick={() => onOpenNutrition?.({ id: trainee.id, name: trainee.name })} />
-            <ActionButton icon={<MessageCircle className="h-5 w-5" />} label={t.traineeDetail.message} color="#a78bfa" onClick={() => onOpenMessages?.(trainee.id)} />
-            <ActionButton icon={<CreditCard className="h-5 w-5" />} label={t.traineeDetail.subscription} color="#ffd700" onClick={() => setShowSubModal(true)} />
+          {/* Action buttons — compact one-line pills so the routines below stay
+              above the fold. The mood pill opens the history + the per-trainee
+              switch; it reads dimmed/dashed while the coach has it turned off. */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+            <ActionButton icon={<BarChart3 className="h-4 w-4" />} label={t.traineeDetail.progression} color="#00ffff" onClick={() => onOpenProgression?.({ id: trainee.id, name: trainee.name })} />
+            <ActionButton icon={<Apple className="h-4 w-4" />} label={t.traineeDetail.nutrition} color="#00ff88" onClick={() => onOpenNutrition?.({ id: trainee.id, name: trainee.name })} />
+            <ActionButton icon={<MessageCircle className="h-4 w-4" />} label={t.traineeDetail.message} color="#a78bfa" onClick={() => onOpenMessages?.(trainee.id)} />
+            <ActionButton icon={<CreditCard className="h-4 w-4" />} label={t.traineeDetail.subscription} color="#ffd700" onClick={() => setShowSubModal(true)} />
+            <ActionButton
+              icon={
+                moodLatest && moodFace(moodLatest.score)
+                  ? <span className="text-base leading-none" aria-hidden="true">{moodFace(moodLatest.score)}</span>
+                  : <Smile className="h-4 w-4" />
+              }
+              label={t.mood.pillLabel}
+              color="#a78bfa"
+              dimmed={!moodEnabled}
+              title={moodEnabled ? t.mood.cardHintOn : t.mood.cardHintOff}
+              onClick={() => setMoodHistoryOpen(true)}
+            />
           </div>
 
           {/* Assigned Workouts */}
@@ -811,6 +842,19 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
         </div>
       )}
 
+      {/* Per-trainee mood history + the enable/disable switch, opened from the
+          mood pill above the workouts. Fetches on every open, so it is fresh
+          after a new answer. */}
+      <MoodHistoryDialog
+        open={moodHistoryOpen}
+        onOpenChange={setMoodHistoryOpen}
+        traineeId={trainee.id}
+        traineeName={display.name}
+        canToggle
+        enabled={moodEnabled}
+        onEnabledChange={setMoodEnabled}
+      />
+
       <AssignWorkoutModal
         open={assignOpen}
         onOpenChange={setAssignOpen}
@@ -911,17 +955,33 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
   )
 }
 
-function ActionButton({ icon, label, color, onClick }: { icon: React.ReactNode; label: string; color: string; onClick: () => void }) {
+function ActionButton({ icon, label, color, onClick, dimmed = false, title }: {
+  icon: React.ReactNode
+  label: string
+  color: string
+  onClick: () => void
+  /** Dashed border + faded ink for a feature the coach has not turned on. */
+  dimmed?: boolean
+  /** Tooltip describing the state (e.g. the mood switch hint). */
+  title?: string
+}) {
   return (
     <button
       onClick={onClick}
-      className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-[#161b22] p-6 transition-all hover:border-white/[0.15] hover:bg-[#1c222b]"
-      style={{ boxShadow: `0 0 20px ${color}15` }}
+      title={title}
+      className={cn(
+        "flex min-w-0 items-center gap-2.5 rounded-xl border bg-[#161b22] px-3 py-2.5 text-left transition-all hover:border-white/[0.15] hover:bg-[#1c222b]",
+        dimmed ? "border-dashed border-white/[0.12] opacity-70" : "border-white/[0.08]"
+      )}
+      style={{ boxShadow: dimmed ? undefined : `0 0 14px ${color}12` }}
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl" style={{ backgroundColor: `${color}20`, color }}>
+      <div
+        className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", dimmed && "opacity-70")}
+        style={{ backgroundColor: `${color}20`, color }}
+      >
         {icon}
       </div>
-      <span className="text-sm font-medium text-white">{label}</span>
+      <span className="truncate text-xs font-medium text-white">{label}</span>
     </button>
   )
 }
