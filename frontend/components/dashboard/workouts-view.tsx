@@ -947,7 +947,7 @@ function ExerciseNotesPanel({ exercise, workoutId, coachId, traineeId, onRefresh
 
 // ── Superset Section ───────────────────────────────────────────────────────
 
-function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coachId, traineeId, onRefresh, readOnly = false, accent = "#00ffff" }: {
+function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coachId, traineeId, onRefresh, readOnly = false, accent = "#00ffff", rampUp, rampUpOpen, onRampUpOpenChange }: {
   setNum: number
   log: ApiSetLog | undefined
   exercise: ApiExercise
@@ -959,6 +959,12 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
   readOnly?: boolean
   /** Colour of the run this row belongs to: cyan bi-serie, red superset. */
   accent?: string
+  /** Warm-up ramp suggestion for this member, straight from the API. */
+  rampUp: RampUp | null
+  /** Whether the suggestion strip is open. Owned by `SupersetSection` so the
+   *  `⋮` of round 1 and its strip stay in sync across the remounts per round. */
+  rampUpOpen: boolean
+  onRampUpOpenChange: (open: boolean) => void
 }) {
   // One request fills the "Anterior" cell of every set — load, effort and popup.
   const previous = usePreviousSessionLogs(exercise.name, workoutDate, traineeId)
@@ -993,8 +999,25 @@ function SupersetRowWrapper({ setNum, log, exercise, workoutId, workoutDate, coa
             )}
           </p>
         </div>
-        {setNum === 1 && <ExerciseReferenceButton exerciseName={exercise.name} targetUserId={traineeId} />}
+        {setNum === 1 && (
+          <div className="flex shrink-0 items-start gap-1.5">
+            <RampUpMenu
+              rampUp={rampUp}
+              open={rampUpOpen}
+              onToggle={() => onRampUpOpenChange(!rampUpOpen)}
+              exerciseName={exercise.name}
+            />
+            <ExerciseReferenceButton exerciseName={exercise.name} targetUserId={traineeId} />
+          </div>
+        )}
       </div>
+
+      {/* Warm-up ramp suggestion (opt-in through the ⋮ menu). Round 1 only, like
+          the member header: it sits outside the set table, so the block's `x/y`
+          and the logged sets never count a ramp-up row. */}
+      {setNum === 1 && !isCardio && rampUpOpen && hasRampUp(rampUp) && (
+        <RampUpPanel rampUp={rampUp} onClose={() => onRampUpOpenChange(false)} />
+      )}
 
       <ExerciseNotesPanel exercise={exercise} workoutId={workoutId} coachId={coachId} traineeId={traineeId} onRefresh={onRefresh} />
 
@@ -1043,6 +1066,11 @@ function SupersetSection({ exercises, index, workoutId, workoutDate, coachId, tr
   readOnly?: boolean
 }) {
   const { t } = useT()
+
+  // Open suggestion strips, keyed by exercise id. The state lives here because
+  // the `⋮` and the strip render on round 1 only, while each round mounts its
+  // own `SupersetRowWrapper`.
+  const [openRampUps, setOpenRampUps] = useState<Record<number, boolean>>({})
 
   let maxSets = 0
   let totalCompleted = 0
@@ -1098,6 +1126,9 @@ function SupersetSection({ exercises, index, workoutId, workoutDate, coachId, tr
                     onRefresh={onRefresh}
                     readOnly={readOnly}
                     accent={accent}
+                    rampUp={ex.rampUp ?? null}
+                    rampUpOpen={Boolean(openRampUps[ex.id])}
+                    onRampUpOpenChange={(open) => setOpenRampUps(prev => ({ ...prev, [ex.id]: open }))}
                   />
                 )
               })}

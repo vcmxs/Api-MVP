@@ -119,8 +119,8 @@ function useExerciseRecord(exerciseName: string) {
   // Dataset media first (self-hosted), then the legacy static map. Both URLs are
   // derived from the file names the API returns, so a row only needs `thumb_file`
   // and `gif_file` filled — migration 024 completed the stills for the forty
-  // legacy rows. The card paints `thumbUrl` and, on the tall workout card only,
-  // fades `gifUrl` over it (see ExerciseReferenceButton).
+  // legacy rows. The card paints `thumbUrl` and, on both variants (tall card and
+  // compact superset rows), fades `gifUrl` over it (see ExerciseReferenceButton).
   const gifUrl = record?.gif_url || datasetMediaUrl(record?.gif_file, "gif") || getExerciseGifUrl(exerciseName)
   const thumbUrl = record?.thumb_url || datasetMediaUrl(record?.thumb_file, "thumb")
 
@@ -624,13 +624,12 @@ export function ExerciseReferenceButton({ exerciseName, targetUserId, variant = 
 
   // Two layers, still first. The still is a ~3.5 KB JPG that paints on the first
   // frame, so every card shows a real image instead of an empty box; the GIF only
-  // fades in on top of it, and only where it is worth 600 KB:
-  //   · the tall card of the workout table (`variant="thumb"`), not the superset
-  //     rows, which are 64×48 and sit right next to each other;
-  //   · never for the seven photo-only exercises (`gif/118.jpg`);
-  //   · never when the OS asks for reduced motion.
+  // fades in on top of it. Both variants animate (the tall card and the compact
+  // superset rows, which show one thumbnail per exercise on round 1), except:
+  //   · the seven photo-only exercises (`gif/118.jpg`), which are stills;
+  //   · when the OS asks for reduced motion.
   const stillUrl = thumbUrl || gifUrl
-  const animationUrl = isThumb && !prefersReducedMotion && isAnimatedGifUrl(gifUrl) ? gifUrl : null
+  const animationUrl = !prefersReducedMotion && isAnimatedGifUrl(gifUrl) ? gifUrl : null
 
   useEffect(() => {
     // A new exercise in the same slot must not inherit the previous overlay.
