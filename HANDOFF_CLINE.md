@@ -2428,4 +2428,21 @@ eager exception. Validation: `node node_modules/typescript/bin/tsc --noEmit` in 
 collapsed/expanded coach row still pending.
 
 
+**Deployed to production (2026-12-16).** `git push origin main` moved `1be8128..955d5bf` (commit `955d5bf`,
+18 files, +2202/−423); Railway and Vercel redeployed on their own and no migration was needed (nothing in the schema
+or dependencies changed). Live right after the redeploy:
+
+- `GET /api/v1/version` → `{"build":"955d5bf5e174e13814aec1b559ca235968b769ea","api":"v1","startedAt":"2026-12-16T03:15:58.545Z"}`
+  (previously `1be8128…`, `2026-12-15T22:32:33.207Z`).
+- The new route is registered: `GET /workout-plans/users/1/progression-summary?from=2026-12-01&to=2026-12-15`
+  answers `401` unauthenticated (it answered `404` before this commit), and `GET /workout-plans/1` still `401`.
+- Vercel: `https://duplagym.vercel.app/dashboard` and `/login` → `200`, and the shared locale chunk
+  `/_next/static/chunks/0vbs6x270jfd_.js` carries `{sessions} sessions`, `{sessions} sesiones` and `{reps} reps`,
+  so the coach-row keys are in the served bundle.
+
+**Still owed:** browser QA of the Summary screen (coach row closed/expanded, client rows lazy until expanded, no
+`/history` requests in Network, Overview eye still hiding revenue and fetching `monthly-revenue` only when revealed)
+and the live `400` checks (span over 3700 days, impossible date `2026-02-31`, flipped range).
+
+
 
