@@ -13,7 +13,7 @@ import { TraineeDetail } from "@/components/dashboard/trainee-detail"
 import { TraineeOverview } from "@/components/dashboard/trainee-overview"
 import { WorkoutsView, WorkoutDetailSheet, displayWorkoutFromAgenda, displayWorkoutFromNotification, type DisplayWorkout } from "@/components/dashboard/workouts-view"
 import { MessagesView } from "@/components/dashboard/messages-view"
-import { InsightsView } from "@/components/dashboard/insights-view"
+import { SummaryView } from "@/components/dashboard/summary-view"
 import { ProgressionView } from "@/components/dashboard/progression-view"
 import { RevenueView } from "@/components/dashboard/revenue-view"
 import { WinWinView } from "@/components/dashboard/winwin-view"
@@ -22,9 +22,10 @@ import { ProgramsView } from "@/components/dashboard/programs-view"
 import { SettingsView } from "@/components/dashboard/settings-view"
 import { NutritionView } from "@/components/dashboard/nutrition-view"
 import { BlastMessageModal } from "@/components/dashboard/blast-message-modal"
-import { Users, DollarSign, Bell, Menu } from "lucide-react"
+import { Users, DollarSign, Bell, Menu, Eye, EyeOff } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getToken, getUserInfo, apiFetch } from "@/lib/api"
+import { isRevenueRevealed, toggleRevenueRevealed, useRevenueRevealed } from "@/lib/revenue-privacy"
 import { formatNotification, type RawNotification } from "@/lib/notifications"
 import { getNotificationTarget } from "@/lib/notification-target"
 import { formatTimeAgo } from "@/lib/notification-display"
@@ -73,6 +74,8 @@ export default function Dashboard() {
   // KPI state
   const [traineeCount, setTraineeCount] = useState<number | null>(null)
   const [revenue, setRevenue] = useState<{ amount: string; growth: string; direction: string } | null>(null)
+  // Hidden on every reload (see revenue-privacy); the Summary screen shows no money.
+  const revenueRevealed = useRevenueRevealed()
 
   // Bell notifications state
   const [bellNotifs, setBellNotifs] = useState<BellNotif[]>([])
@@ -114,6 +117,13 @@ export default function Dashboard() {
       const data = await apiFetch<{ trainees: ApiTrainee[] }>(`/coaches/${u.id}/trainees`)
       setTraineeCount((data.trainees ?? []).length)
     } catch { /* non-critical */ }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Revenue is only requested once the coach reveals it — the eye toggle is a
+  // real gate, not a mask over numbers that were already downloaded.
+  const fetchRevenue = useCallback(async () => {
+    const u = getUserInfo()
+    if (!u?.id) return
     try {
       const rev = await apiFetch<{ revenue: string; revenueGrowth: string; revenueDirection: string }>(
         `/coaches/${u.id}/monthly-revenue`
@@ -150,13 +160,25 @@ export default function Dashboard() {
     fetchBellNotifs()
   }, [isMounted, fetchKPIs, fetchBellNotifs])
 
+  // Hiding drops the amount we already have, so switching the eye off cannot
+  // leave the figure lingering in memory/state for the next render.
+  useEffect(() => {
+    if (!isMounted) return
+    if (!revenueRevealed) {
+      setRevenue(null)
+      return
+    }
+    fetchRevenue()
+  }, [isMounted, revenueRevealed, fetchRevenue])
+
   // KPIs and the bell are the only data this shell owns and the only data that
   // can go stale while the tab stays open, so they are re-read when the coach
   // comes back to it. The screens keep their own refresh paths.
   useRefetchOnFocus(useCallback(() => {
     fetchKPIs()
     fetchBellNotifs()
-  }, [fetchKPIs, fetchBellNotifs]))
+    if (isRevenueRevealed()) fetchRevenue()
+  }, [fetchKPIs, fetchBellNotifs, fetchRevenue]))
 
   // Close bell on outside click
   useEffect(() => {
@@ -360,12 +382,34 @@ export default function Dashboard() {
                     />
                     <KPICard
                       title={t.kpi.monthlyRevenue}
-                      value={revenue ? `$${Number(revenue.amount).toLocaleString()}` : "—"}
-                      change={revenue ? { value: revenue.growth, trend: revenue.direction === "up" ? "up" : "down" } : { value: "", trend: "up" }}
+                      value={
+                        !revenueRevealed
+                          ? t.privacy.hiddenValue
+                          : revenue
+                            ? `$${Number(revenue.amount).toLocaleString()}`
+                            : "—"
+                      }
+                      change={
+                        revenueRevealed && revenue
+                          ? { value: revenue.growth, trend: revenue.direction === "up" ? "up" : "down" }
+                          : { value: "", trend: "up" }
+                      }
                       accentColor="#00ff88"
                       icon={<DollarSign className="h-6 w-6" />}
                       clickable
                       onClick={() => changeTab("insights")}
+                      action={
+                        <button
+                          type="button"
+                          onClick={toggleRevenueRevealed}
+                          aria-pressed={revenueRevealed}
+                          aria-label={revenueRevealed ? t.privacy.hideRevenue : t.privacy.showRevenue}
+                          title={revenueRevealed ? t.privacy.hideRevenue : t.privacy.showRevenue}
+                          className="rounded-full p-1 text-[#888888] transition-colors hover:bg-white/[0.05] hover:text-[#00ffff]"
+                        >
+                          {revenueRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      }
                     />
                   </div>
 
@@ -412,7 +456,7 @@ export default function Dashboard() {
 
             {activeTab === "workouts" && <WorkoutsView />}
             {activeTab === "messages" && <MessagesView defaultTraineeId={messageTargetId} />}
-            {activeTab === "insights" && <InsightsView />}
+            {activeTab === "insights" && <SummaryView />}
             {activeTab === "progression" && <ProgressionView defaultSubject={progressionSubject} />}
             {activeTab === "revenue" && <RevenueView />}
             {activeTab === "winwin" && <WinWinView />}

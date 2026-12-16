@@ -13,7 +13,7 @@ const es: TranslationKeys = {
     workouts: "Mis Rutinas",
     programs: "Programas",
     messages: "Mensajes",
-    insights: "Estadísticas",
+    insights: "Resumen",
     nutrition: "Nutrición",
     progression: "Progresión",
     revenue: "Ingresos",
@@ -30,7 +30,7 @@ const es: TranslationKeys = {
     workouts:      { title: "Mis Rutinas",         subtitle: "Crea y administra plantillas de entrenamiento." },
     programs:      { title: "Programas",           subtitle: "Crea programas de entrenamiento para tus clientes." },
     messages:      { title: "Mensajes",            subtitle: "Comunícate con tus clientes." },
-    insights:      { title: "Estadísticas",        subtitle: "Analiza el rendimiento y las métricas." },
+    insights:      { title: "Resumen",             subtitle: "Tu rendimiento, tus ingresos y la progresión de tus clientes." },
     nutrition:     { title: "Nutrición",           subtitle: "Registra tus calorías y macros del día." },
     progression:   { title: "Progresión",          subtitle: "Rastrea tu fuerza y peso corporal a lo largo del tiempo." },
     revenue:       { title: "Ingresos",            subtitle: "Monitorea pagos y ganancias de tus clientes." },
@@ -1152,6 +1152,72 @@ const es: TranslationKeys = {
     recentReferrals: "Referidos Recientes",
     statusActive: "Activo",
     statusInactive: "Inactivo",
+  },
+
+  // ── Control de privacidad de ingresos ─────────────────────────────────────
+  // El botón del ojo en las tarjetas de ingreso: el monto no se muestra ni se
+  // pide al servidor hasta que el entrenador lo toca.
+  privacy: {
+    showRevenue: "Mostrar ingresos",
+    hideRevenue: "Ocultar ingresos",
+    hiddenValue: "••••••",
+  },
+
+  // ── Resumen (antes Estadísticas) ──────────────────────────────────────────
+  summary: {
+    periods: {
+      week: "Semana",
+      month: "Mes",
+      year: "Año",
+      range: "Rango",
+    },
+    prevPeriod: "Período anterior",
+    nextPeriod: "Período siguiente",
+    comparedWith: "comparado con {period}",
+    sections: {
+      coach: "Tu rendimiento",
+      clients: "Rendimiento de clientes",
+    },
+    periodTotals: "Totales de {period}",
+    coach: {
+      reps: "Repeticiones totales",
+      volume: "Peso levantado",
+      sessions: "Sesiones",
+      sets: "Series registradas",
+      you: "Tú",
+      hint: "{sessions} sesiones · {sets} series",
+      repsValue: "{reps} reps",
+      expand: "Ver progresión",
+      collapse: "Ocultar progresión",
+    },
+    clients: {
+      total: "Clientes totales",
+      active: "Clientes activos",
+      routines: "Rutinas de clientes",
+      routinesValue: "{completed}/{total}",
+      routinesHint: "{completed} completadas de {total} programadas",
+      listTitle: "Clientes",
+      listHint: "Despliega un cliente para ver su progresión por ejercicio.",
+      expand: "Ver progresión",
+      collapse: "Ocultar progresión",
+      empty: "Aún no hay clientes vinculados.",
+      unassigned: "Sin rutina programada",
+    },
+    exercise: {
+      metricReps: "Reps",
+      metricWeight: "Peso prom.",
+      metricVolume: "Volumen",
+      metricOneRm: "1RM est.",
+      metricRir: "RIR",
+      metricRpe: "RPE",
+      noSets: "No hay series registradas en este período.",
+      noComparison: "Sin datos en el período anterior",
+      weekOf: "Semana del {date}",
+      previousDay: "vs día anterior",
+      loading: "Cargando progresión…",
+      loadError: "No se pudo cargar la progresión.",
+      setsCount: "{count} series",
+    },
   },
 
   // ── Vista de Progresión ───────────────────────────────────────────────────

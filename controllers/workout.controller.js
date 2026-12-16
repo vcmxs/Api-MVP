@@ -24,6 +24,64 @@ function exerciseLocale(req) {
 }
 
 /**
+ * One logged set → the shape the progression screens read.
+ *
+ * Shared by `getProgression` (one exercise, all time) and `getProgressionSummary`
+ * (every exercise inside a date window) so the Epley estimate, the plate-stack
+ * rule and the weight-unit normalisation can never drift between the two.
+ */
+function formatProgressionRow(log) {
+    // Plate stacks are counts, not kilos: Epley has no meaning for them,
+    // so the estimate is null and consumers hide the 1RM series.
+    const weightUnit = normalizeWeightUnit(log.weight_unit);
+    const usesPlates = weightUnit === 'plates';
+    const weight = parseFloat(log.weight_used);
+    // Epley Formula: 1RM = Weight * (1 + Reps/30)
+    const oneRepMax = usesPlates ? null : weight * (1 + log.reps_completed / 30);
+    return {
+        date: log.completed_at || log.scheduled_date,
+        // `completed_at` is when the set was ticked, which for a session
+        // filled in late is *not* the day of the routine. The front-end
+        // picks the "previous session" by `scheduledDate` so back-filled
+        // logs still belong to the week they were prescribed for.
+        scheduledDate: log.scheduled_date || null,
+        weight,
+        weightUnit,
+        reps: log.reps_completed,
+        repsLeft: log.reps_left ?? null,
+        repsRight: log.reps_right ?? null,
+        setNumber: log.set_number,
+        rpe: log.rpe,
+        rir: log.rir,
+        workoutPlanId: log.workout_plan_id,
+        oneRepMax: oneRepMax === null ? null : Math.round(oneRepMax * 10) / 10 // Round to 1 decimal
+    };
+}
+
+/** `YYYY-MM-DD` as sent by the summary screen. */
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Widest window the summary endpoint answers.
+ *
+ * The summary screen always asks for the selected period *plus* the one it is
+ * compared against, so a whole year already spans two calendar years (731 days
+ * across a leap year) and a free range is as wide as the coach drags it. Ten
+ * years leaves room for both without letting a crafted request ask for all
+ * history at once.
+ */
+const MAX_SUMMARY_SPAN_DAYS = 3700;
+
+/** `YYYY-MM-DD` → UTC midnight, or `null` for an impossible day (`2026-02-31`). */
+function parseDay(value) {
+    if (!DAY_PATTERN.test(String(value || ''))) return null;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime())) return null;
+    if (parsed.toISOString().slice(0, 10) !== value) return null;
+    return parsed;
+}
+
+/**
  * `loadWorkoutPlan` proves the caller may touch `:workoutPlanId` / `:planId`,
  * but the exercise and log ids in the URL are independent: pinning them to that
  * plan stops a caller from pairing their own plan with someone else's
@@ -1054,38 +1112,62 @@ exports.getProgression = async (req, res) => {
         const logs = await Workout.getProgression(userId, exercise, exerciseLocale(req));
 
         // Calculate 1RM and format data
-        const progression = logs.map(log => {
-            // Plate stacks are counts, not kilos: Epley has no meaning for them,
-            // so the estimate is null and consumers hide the 1RM series.
-            const weightUnit = normalizeWeightUnit(log.weight_unit);
-            const usesPlates = weightUnit === 'plates';
-            const weight = parseFloat(log.weight_used);
-            // Epley Formula: 1RM = Weight * (1 + Reps/30)
-            const oneRepMax = usesPlates ? null : weight * (1 + log.reps_completed / 30);
-            return {
-
-                date: log.completed_at || log.scheduled_date,
-                // `completed_at` is when the set was ticked, which for a session
-                // filled in late is *not* the day of the routine. The front-end
-                // picks the "previous session" by `scheduledDate` so back-filled
-                // logs still belong to the week they were prescribed for.
-                scheduledDate: log.scheduled_date || null,
-                weight,
-                weightUnit,
-                reps: log.reps_completed,
-                repsLeft: log.reps_left ?? null,
-                repsRight: log.reps_right ?? null,
-                setNumber: log.set_number,
-                rpe: log.rpe,
-                rir: log.rir,
-                workoutPlanId: log.workout_plan_id,
-                oneRepMax: oneRepMax === null ? null : Math.round(oneRepMax * 10) / 10 // Round to 1 decimal
-            };
-        });
+        const progression = logs.map(formatProgressionRow);
 
         res.json({ progression });
     } catch (err) {
         console.error('Get progression error:', err);
+        res.status(500).json({ error: 'Internal Server Error', message: err.message });
+    }
+};
+
+/**
+ * Every logged set of one user inside a date window, across all exercises.
+ *
+ * The summary screen asks once per trainee (and once for the coach) covering
+ * the current period *plus* the one it is compared against: `from` is the
+ * start of the older period and `to` the end of the newer one. Periods are
+ * split on the client because only it knows the viewer's local day.
+ */
+exports.getProgressionSummary = async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const { from, to } = req.query;
+
+        const fromDate = parseDay(from);
+        const toDate = parseDay(to);
+        if (!fromDate || !toDate) {
+            return res.status(400).json({
+                error: 'Bad Request',
+                message: 'from and to are required (YYYY-MM-DD)'
+            });
+        }
+        if (fromDate > toDate) {
+            return res.status(400).json({
+                error: 'Bad Request',
+                message: 'from must be on or before to'
+            });
+        }
+        const spanDays = Math.round((toDate - fromDate) / 86400000) + 1;
+        if (spanDays > MAX_SUMMARY_SPAN_DAYS) {
+            return res.status(400).json({
+                error: 'Bad Request',
+                message: `Range is limited to ${MAX_SUMMARY_SPAN_DAYS} days`
+            });
+        }
+
+        const rows = await Workout.getProgressionRange(userId, from, to, exerciseLocale(req));
+
+        res.json({
+            sets: rows.map(row => ({
+                ...formatProgressionRow(row),
+                exercise: row.exercise_name,
+                canonicalName: row.canonical_name,
+                exerciseLibraryId: row.exercise_library_id ?? null
+            }))
+        });
+    } catch (err) {
+        console.error('Get progression summary error:', err);
         res.status(500).json({ error: 'Internal Server Error', message: err.message });
     }
 };

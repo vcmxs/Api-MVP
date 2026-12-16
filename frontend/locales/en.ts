@@ -11,7 +11,7 @@ const en = {
     workouts: "My Workouts",
     programs: "Programs",
     messages: "Messages",
-    insights: "Insights",
+    insights: "Summary",
     nutrition: "Nutrition",
     progression: "Progression",
     revenue: "Revenue",
@@ -28,7 +28,7 @@ const en = {
     workouts:      { title: "My Workouts",     subtitle: "Create and manage workout templates." },
     programs:      { title: "Programs",        subtitle: "Build training programs for your clients." },
     messages:      { title: "Messages",        subtitle: "Communicate with your clients." },
-    insights:      { title: "Insights",        subtitle: "Track performance and analytics." },
+    insights:      { title: "Summary",         subtitle: "Your performance, your revenue and your clients' progression." },
     nutrition:     { title: "Nutrition",       subtitle: "Track your daily calories and macros." },
     progression:   { title: "Progression",     subtitle: "Track your strength and body weight over time." },
     revenue:       { title: "Revenue",         subtitle: "Monitor client payments and earnings." },
@@ -1150,6 +1150,72 @@ const en = {
     recentReferrals: "Recent Referrals",
     statusActive: "Active",
     statusInactive: "Inactive",
+  },
+
+  // ── Revenue privacy gate ──────────────────────────────────────────────────
+  // The eye toggle on the revenue cards: the amount is neither rendered nor
+  // requested until the coach taps it.
+  privacy: {
+    showRevenue: "Show revenue",
+    hideRevenue: "Hide revenue",
+    hiddenValue: "••••••",
+  },
+
+  // ── Summary (former Insights) ─────────────────────────────────────────────
+  summary: {
+    periods: {
+      week: "Week",
+      month: "Month",
+      year: "Year",
+      range: "Range",
+    },
+    prevPeriod: "Previous period",
+    nextPeriod: "Next period",
+    comparedWith: "compared with {period}",
+    sections: {
+      coach: "Your performance",
+      clients: "Client performance",
+    },
+    periodTotals: "Totals for {period}",
+    coach: {
+      reps: "Total reps",
+      volume: "Weight lifted",
+      sessions: "Sessions",
+      sets: "Sets logged",
+      you: "You",
+      hint: "{sessions} sessions · {sets} sets",
+      repsValue: "{reps} reps",
+      expand: "Show progression",
+      collapse: "Hide progression",
+    },
+    clients: {
+      total: "Total clients",
+      active: "Active clients",
+      routines: "Client routines",
+      routinesValue: "{completed}/{total}",
+      routinesHint: "{completed} completed of {total} scheduled",
+      listTitle: "Clients",
+      listHint: "Expand a client to see their exercise progression.",
+      expand: "Show progression",
+      collapse: "Hide progression",
+      empty: "No clients linked yet.",
+      unassigned: "No routine scheduled",
+    },
+    exercise: {
+      metricReps: "Reps",
+      metricWeight: "Avg. weight",
+      metricVolume: "Volume",
+      metricOneRm: "Est. 1RM",
+      metricRir: "RIR",
+      metricRpe: "RPE",
+      noSets: "No sets logged in this period.",
+      noComparison: "No data in the previous period",
+      weekOf: "Week of {date}",
+      previousDay: "vs previous day",
+      loading: "Loading progression…",
+      loadError: "Could not load the progression.",
+      setsCount: "{count} sets",
+    },
   },
 
   // ── Progression View ──────────────────────────────────────────────────────

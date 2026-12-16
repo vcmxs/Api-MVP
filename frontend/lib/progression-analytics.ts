@@ -10,6 +10,18 @@ import { RIR_FAILURE } from "./intensity"
 export interface ProgressionSetRow {
   date?: string
   completed_at?: string
+  /**
+   * Day of the routine (`workout_plans.scheduled_date`, a bare `YYYY-MM-DD`).
+   * When present it wins over `date` for bucketing, so a session typed in late
+   * counts in the week it was prescribed instead of the day it was ticked.
+   */
+  scheduledDate?: string
+  /** Localised exercise name as sent by the summary endpoint. */
+  exercise?: string
+  /** Untranslated `exercises.name`; the key that ties sets to one exercise. */
+  canonicalName?: string | null
+  exerciseLibraryId?: number | null
+  workoutPlanId?: number | null
   weight?: number | string | null
   weightUnit?: string
   weight_unit?: string
@@ -755,4 +767,341 @@ export function decorateLogs(sets: NormalizedSet[]): DecoratedLog[] {
 
 export function formatClock(when: Date, locale: string): string {
   return when.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })
+}
+
+/* -------------------------------------------------------------------------- */
+/* Summary screen: period comparison, per exercise and per client             */
+/* -------------------------------------------------------------------------- */
+
+/** Local Monday–Sunday week containing `anchor`. */
+export function weekPeriod(anchor: Date): RangePeriod {
+  const monday = startOfWeek(anchor)
+  return rangePeriod(monday, addDays(monday, 6))
+}
+
+/**
+ * The period the summary screen compares against: the same length immediately
+ * before. A week shifts 7 days, a month moves to the previous calendar month,
+ * a year to the previous year and a free range slides back by its own length
+ * (all delegated to `shiftPeriod`).
+ */
+export function previousPeriod(period: ChartPeriod): ChartPeriod {
+  return shiftPeriod(period, -1)
+}
+
+/** `YYYY-MM-DD` of a local day — the format the summary endpoint expects. */
+function dayParam(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+/** Inclusive local-day window of a period, as `from`/`to` query values. */
+export function periodDayParams(period: ChartPeriod): { from: string; to: string } {
+  const { start, endExclusive } = periodBounds(period)
+  return { from: dayParam(start), to: dayParam(addDays(endExclusive, -1)) }
+}
+
+/**
+ * Single window covering a period *and* the one before it. One request per
+ * client carries both periods; the client splits them with `containsDate`,
+ * because only the browser knows the viewer's local day.
+ */
+export function comparisonDayParams(period: ChartPeriod): { from: string; to: string } {
+  const current = periodDayParams(period)
+  const previous = periodDayParams(previousPeriod(period))
+  return { from: previous.from, to: current.to }
+}
+
+/** Same normalisation the SQL `exercise_normalize_name()` applies. */
+function normalizeExerciseKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+}
+
+/**
+ * Normalises the summary payload, bucketing each set on the routine's day
+ * (`scheduledDate`) when the API sends one. `normalizeSets` keeps reading `date`
+ * for the progression chart, so the swap happens here instead of changing what
+ * the existing screen shows.
+ */
+export function normalizeSummarySets(rows: ProgressionSetRow[]): NormalizedSet[] {
+  return normalizeSets(
+    rows.map((row) => ({
+      ...row,
+      date: row.scheduledDate || row.date || row.completed_at,
+    })),
+  )
+}
+
+export interface ExerciseGroup {
+  /** Normalised canonical name: the identity of the exercise across locales. */
+  key: string
+  /** Name in the request language. */
+  name: string
+  canonicalName: string | null
+  exerciseLibraryId: number | null
+  /** Ascending by date. */
+  sets: NormalizedSet[]
+}
+
+/**
+ * Splits a window's sets per exercise. The first display name seen for a key is
+ * kept; the API localises consistently inside one response.
+ */
+export function groupSetsByExercise(rows: ProgressionSetRow[]): ExerciseGroup[] {
+  const groups = new Map<string, ExerciseGroup>()
+
+  for (const row of rows) {
+    const name = String(row.exercise ?? row.canonicalName ?? "").trim()
+    const canonicalName = row.canonicalName ? String(row.canonicalName).trim() : null
+    const key = normalizeExerciseKey(canonicalName || name)
+    if (!key) continue
+
+    const [set] = normalizeSummarySets([row])
+    if (!set) continue
+
+    const existing = groups.get(key)
+    if (existing) {
+      existing.sets.push(set)
+    } else {
+      groups.set(key, {
+        key,
+        name: name || key,
+        canonicalName,
+        exerciseLibraryId: row.exerciseLibraryId ?? null,
+        sets: [set],
+      })
+    }
+  }
+
+  const list = Array.from(groups.values())
+  for (const group of list) group.sets.sort((a, b) => a.when.getTime() - b.when.getTime())
+  return list.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export interface PeriodSummary {
+  /** Sets logged in the window, any unit. */
+  setCount: number
+  /** Distinct days with at least one set. */
+  sessionCount: number
+  /**
+   * Reps performed. On a unilateral set both sides add up, like the chart does:
+   * `reps` alone only holds the weaker side.
+   */
+  totalReps: number | null
+  /** Weight moved, mass-unit sets only (`plates` are counts and never add up). */
+  totalVolume: number
+  /** Mean load of the mass sets, one decimal. */
+  avgWeight: number | null
+  maxWeight: number | null
+  bestOneRm: number | null
+  /** Mean reps of a set; on a unilateral set, the weaker side. */
+  avgReps: number | null
+  avgRpe: number | null
+  /** A set taken to failure is stored as `RIR_FAILURE` and kept out of the mean. */
+  avgRir: number | null
+  firstDate: Date | null
+  lastDate: Date | null
+}
+
+/** Aggregates the sets of one exercise (or one day) in a period. */
+export function summarizeSets(sets: NormalizedSet[], massUnit?: string): PeriodSummary {
+  const unit = massUnit ?? pickMassUnit(sets)
+  const mass = sets.filter((set) => set.isMass && set.unit === unit)
+
+  const orms = mass.map((set) => set.orm).filter((value): value is number => value !== null)
+  const weights = mass.map((set) => set.weight).filter((value): value is number => value !== null)
+  const rpes = sets.map((set) => set.rpe).filter((value): value is number => value !== null)
+  const rirs = sets
+    .map((set) => set.rir)
+    .filter((value): value is number => value !== null && value !== RIR_FAILURE)
+  const reps = sets.map((set) => set.reps).filter((value): value is number => value !== null)
+
+  const totalReps = sets.reduce<number | null>((sum, set) => {
+    const sided = set.repsLeft !== null || set.repsRight !== null
+    const counted = sided ? (set.repsLeft ?? 0) + (set.repsRight ?? 0) : set.reps
+    return counted === null ? sum : (sum ?? 0) + counted
+  }, null)
+
+  const mean = (values: number[], decimals: number): number | null =>
+    values.length > 0
+      ? round(values.reduce((sum, value) => sum + value, 0) / values.length, decimals)
+      : null
+
+  const dates = sets.map((set) => set.when.getTime())
+
+  return {
+    setCount: sets.length,
+    sessionCount: new Set(sets.map((set) => dayKey(set.when))).size,
+    totalReps,
+    totalVolume: round(mass.reduce((sum, set) => sum + set.volume, 0), 1),
+    avgWeight: mean(weights, 1),
+    maxWeight: weights.length > 0 ? Math.max(...weights) : null,
+    bestOneRm: orms.length > 0 ? Math.max(...orms) : null,
+    avgReps: mean(reps, 1),
+    avgRpe: mean(rpes, 1),
+    avgRir: mean(rirs, 1),
+    firstDate: dates.length > 0 ? new Date(Math.min(...dates)) : null,
+    lastDate: dates.length > 0 ? new Date(Math.max(...dates)) : null,
+  }
+}
+
+export type SummaryMetricKey = "reps" | "weight" | "volume" | "oneRm" | "rir" | "rpe"
+
+/**
+ * - `better` / `worse`: both periods have data and the change goes the right way.
+ * - `same`: no meaningful change.
+ * - `new`: nothing to compare against in the previous period.
+ * - `none`: the current period has no value for this metric either.
+ */
+export type DeltaDirection = "better" | "worse" | "same" | "new" | "none"
+
+export interface MetricDelta {
+  key: SummaryMetricKey
+  current: number | null
+  previous: number | null
+  /** `current - previous`, one decimal. `null` when either side is missing. */
+  delta: number | null
+  /** Percent change. `null` when the previous value is missing or zero. */
+  pct: number | null
+  direction: DeltaDirection
+  /** `false` for RIR/RPE, where a lower number means the same work felt easier. */
+  higherIsBetter: boolean
+}
+
+const SUMMARY_METRICS: {
+  key: SummaryMetricKey
+  higherIsBetter: boolean
+  read: (summary: PeriodSummary) => number | null
+}[] = [
+  { key: "reps", higherIsBetter: true, read: (summary) => summary.totalReps },
+  { key: "weight", higherIsBetter: true, read: (summary) => summary.avgWeight },
+  {
+    key: "volume",
+    higherIsBetter: true,
+    read: (summary) => (summary.setCount > 0 ? summary.totalVolume : null),
+  },
+  { key: "oneRm", higherIsBetter: true, read: (summary) => summary.bestOneRm },
+  { key: "rir", higherIsBetter: false, read: (summary) => summary.avgRir },
+  { key: "rpe", higherIsBetter: false, read: (summary) => summary.avgRpe },
+]
+
+/**
+ * Compares the current period with the previous one, metric by metric.
+ *
+ * Colour rule (the caller renders `direction`): more reps, more load, more
+ * volume or a higher estimated 1RM is an improvement; a lower RIR or RPE is an
+ * improvement too, because the same or more work felt easier. Anything without
+ * a base in the previous period is `new` and stays neutral.
+ */
+export function compareSummaries(current: PeriodSummary, previous: PeriodSummary | null): MetricDelta[] {
+  return SUMMARY_METRICS.map(({ key, higherIsBetter, read }) => {
+    const currentValue = read(current)
+    const previousValue = previous ? read(previous) : null
+
+    if (currentValue === null) {
+      return {
+        key,
+        current: null,
+        previous: previousValue,
+        delta: null,
+        pct: null,
+        direction: "none" as const,
+        higherIsBetter,
+      }
+    }
+    if (previousValue === null) {
+      return {
+        key,
+        current: currentValue,
+        previous: null,
+        delta: null,
+        pct: null,
+        direction: "new" as const,
+        higherIsBetter,
+      }
+    }
+
+    const delta = round(currentValue - previousValue, 1)
+    const pct = previousValue !== 0 ? round((delta / previousValue) * 100, 1) : null
+    // A tenth is the smallest step any metric shows, so a zero there means the
+    // two periods are the same value.
+    const direction: DeltaDirection = delta === 0 ? "same" : delta > 0 === higherIsBetter ? "better" : "worse"
+
+    return { key, current: currentValue, previous: previousValue, delta, pct, direction, higherIsBetter }
+  })
+}
+
+export interface DaySeriesEntry {
+  /** Local midnight of the day. */
+  date: Date
+  summary: PeriodSummary
+  /** Change against the previous day *with data* inside the period. */
+  deltaReps: number | null
+  deltaWeight: number | null
+  deltaRir: number | null
+  deltaRpe: number | null
+}
+
+export interface WeekSeriesGroup {
+  /** Local Monday of the week. */
+  weekStart: Date
+  /** Newest day first. */
+  days: DaySeriesEntry[]
+}
+
+function diffOrNull(current: number | null, previous: number | null): number | null {
+  return current !== null && previous !== null ? round(current - previous, 1) : null
+}
+
+/** One summary per training day, ascending, each with its change vs the day before. */
+export function buildDailySeries(sets: NormalizedSet[], massUnit?: string): DaySeriesEntry[] {
+  const unit = massUnit ?? pickMassUnit(sets)
+  const byDay = new Map<string, NormalizedSet[]>()
+  for (const set of sets) {
+    const key = dayKey(set.when)
+    const bucket = byDay.get(key)
+    if (bucket) bucket.push(set)
+    else byDay.set(key, [set])
+  }
+
+  const days = Array.from(byDay.values())
+    .map((group) => ({ date: startOfLocalDay(group[0].when), summary: summarizeSets(group, unit) }))
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
+
+  return days.map((day, index) => {
+    const previous = index > 0 ? days[index - 1].summary : null
+    return {
+      ...day,
+      deltaReps: previous ? diffOrNull(day.summary.totalReps, previous.totalReps) : null,
+      deltaWeight: previous ? diffOrNull(day.summary.maxWeight, previous.maxWeight) : null,
+      deltaRir: previous ? diffOrNull(day.summary.avgRir, previous.avgRir) : null,
+      deltaRpe: previous ? diffOrNull(day.summary.avgRpe, previous.avgRpe) : null,
+    }
+  })
+}
+
+/** Groups the daily series by Monday, newest week first, days newest first. */
+export function bucketByWeek(days: DaySeriesEntry[]): WeekSeriesGroup[] {
+  const groups = new Map<number, WeekSeriesGroup>()
+
+  for (const day of days) {
+    const weekStart = startOfWeek(day.date)
+    const key = weekStart.getTime()
+    const existing = groups.get(key)
+    if (existing) existing.days.push(day)
+    else groups.set(key, { weekStart, days: [day] })
+  }
+
+  return Array.from(groups.values())
+    .map((group) => ({
+      ...group,
+      days: group.days.slice().sort((a, b) => b.date.getTime() - a.date.getTime()),
+    }))
+    .sort((a, b) => b.weekStart.getTime() - a.weekStart.getTime())
 }

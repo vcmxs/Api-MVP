@@ -54,6 +54,10 @@ router.delete('/:workoutPlanId/exercises/:exerciseId/logs/:logId', authenticateT
 // trainee). Called with the signed-in user's own id by the trainee-side hooks
 // and with a trainee's id by the coach views.
 router.get('/users/:userId/progression', authenticateToken, requireUserAccess(), workoutController.getProgression);
+// Same authorisation as `/progression`, but every exercise in one `from`–`to`
+// window: the summary screen expands one client at a time and asks once per
+// expanded client, never for the whole roster at load.
+router.get('/users/:userId/progression-summary', authenticateToken, requireUserAccess(), workoutController.getProgressionSummary);
 router.get('/users/:userId/exercises', authenticateToken, requireUserAccess(), workoutController.getUniqueExercises);
 
 module.exports = router;

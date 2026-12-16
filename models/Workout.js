@@ -1088,6 +1088,61 @@ class Workout {
     }
 
     /**
+     * Logged sets of every exercise of one trainee inside a date window.
+     *
+     * Feeds the summary screen, which breaks down progression per exercise for
+     * a period and the period before it. Returning the flat set rows — instead
+     * of per-exercise aggregates — keeps the Epley estimate, the unilateral
+     * `reps_left`/`reps_right` handling and the plate-stack rule on the
+     * frontend, where `lib/progression-analytics.ts` already owns them.
+     *
+     * A set belongs to the day of the routine (`wp.scheduled_date`), falling
+     * back to the day it was ticked when the plan carries no date — the same
+     * rule the "previous session" chips use, so a routine filled in late counts
+     * in the week it was prescribed. The window is widened by one day on both
+     * ends on purpose: the caller's day is a local day, and only the frontend
+     * knows that timezone. It trims the extra rows itself.
+     *
+     * The joins mirror `getProgression` (`btrim` + published translation), so an
+     * exercise with a trailing-space legacy name never splits into two rows.
+     */
+    static async getProgressionRange(userId, from, to, locale = DEFAULT_LOCALE) {
+        const result = await pool.query(
+            `SELECT
+                el.weight_used,
+                el.weight_unit,
+                el.reps_completed,
+                el.reps_left,
+                el.reps_right,
+                el.completed_at,
+                el.set_number,
+                el.rpe,
+                el.rir,
+                TO_CHAR(wp.scheduled_date, 'YYYY-MM-DD') AS scheduled_date,
+                wp.id AS workout_plan_id,
+                btrim(COALESCE(t.name, e.name)) AS exercise_name,
+                btrim(e.name) AS canonical_name,
+                e.exercise_library_id
+             FROM exercise_logs el
+             JOIN exercises e ON el.exercise_id = e.id
+             JOIN workout_plans wp ON e.workout_plan_id = wp.id
+             LEFT JOIN exercise_translations t
+                    ON t.exercise_id = e.exercise_library_id
+                   AND t.locale = $4
+                   AND t.status = 'published'
+             WHERE wp.trainee_id = $1
+               AND COALESCE(wp.scheduled_date::date, (el.completed_at AT TIME ZONE 'UTC')::date)
+                   BETWEEN ($2::date - 1) AND ($3::date + 1)
+             ORDER BY COALESCE(wp.scheduled_date::date, (el.completed_at AT TIME ZONE 'UTC')::date) ASC,
+                      exercise_name ASC,
+                      el.set_number ASC`,
+            [userId, from, to, localeOrDefault(locale)]
+        );
+
+        return result.rows;
+    }
+
+    /**
      * Get list of unique exercises performed by a user
      */
     static async getUniqueExercises(userId, locale = DEFAULT_LOCALE) {

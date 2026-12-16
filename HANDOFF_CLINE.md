@@ -2308,10 +2308,124 @@ served by `duplagym.vercel.app` carries the new UI: locale chunk `133nt8221hg5l.
 the card on the deployed site is still pending.
 
 
+## Summary screen (former Insights) with a per-client progression window (2026-12-15)
 
+**What.** The `insights` tab key is unchanged, but it now mounts `SummaryView` and reads *Summary* / *Resumen*
+in the sidebar and the page header. The screen answers three questions for a picked period and compares each with
+the period immediately before it of the same length: (1) **Your performance** — the coach's own reps, weight lifted,
+sessions and sets; (2) **Client performance** — total clients, clients active in the period, routines completed /
+scheduled per client, sorted by activity, every row expandable to that client's per-exercise progression;
+(3) **Progression by exercise** — the coach's own
+exercise cards (metric tiles for reps / avg weight / volume / est. 1RM / RIR / RPE, week-grouped training days
+with day-over-day deltas, and the `ExerciseReferenceButton` dialog). Period picker: week / month / year / range
+plus prev-next arrows, same behaviour as Progression (`PeriodLabelTrigger`, `shiftPeriod`, `isCurrentPeriod`
+disables *next* on the current period).
 
+**API (additive, no migration).** `GET /workout-plans/users/:userId/progression-summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
+behind `authenticateToken` + `requireUserAccess()` (same pairing as `/progression`). `from` and `to` are both
+required; `parseDay` rejects malformed or impossible days (`2026-02-31`), `from > to` answers 400, and a span over
+`MAX_SUMMARY_SPAN_DAYS = 3700` answers `400 Range is limited to 3700 days`. Response: `{ sets }` where each row is
+`formatProgressionRow(log)` (the same mapper `/progression` uses — `date`, `scheduledDate`, `weight`, `weightUnit`,
+`reps`, `repsLeft`, `repsRight`, `setNumber`, `rpe`, `rir`, `workoutPlanId`, `oneRepMax`) plus `exercise`,
+`canonicalName`, `exerciseLibraryId`. Model: `Workout.getProgressionRange(userId, from, to, locale)` joins
+`exercise_logs → exercises → workout_plans` and left-joins a published `exercise_translations` row (with `btrim`,
+exactly like `getProgression`, so a legacy trailing-space name never splits into two exercises). A set belongs to
+`COALESCE(wp.scheduled_date::date, (el.completed_at AT TIME ZONE 'UTC')::date)` and the SQL window is widened one
+day on both ends because the caller's day is local; the frontend trims the extra rows with `containsDate`.
 
+**One request per user.** `comparisonDayParams(period)` returns `{ from, to }` covering the previous *and* the
+current period together, so the coach's own section and each expanded client cost a single round-trip instead of
+two. `useProgressionSummary(userId, from, to, enabled)` caches per `userId|from|to` for the life of the tab (so
+collapsing and re-expanding, or returning to a visited period, is instant), ignores stale responses with a request
+id, keeps nothing in state while `enabled` is false, and `retry()` drops the cached entry and asks again.
+`summarizeSets` / `compareSummaries` / `groupSetsByExercise` / `buildDailySeries` / `bucketByWeek` live in
+`frontend/lib/progression-analytics.ts` (already the home of the Epley, unilateral and failure-RIR rules), so the
+new screen adds no maths of its own.
 
+**Revenue privacy gate.** `frontend/lib/revenue-privacy.ts` is a module store (`revealed`, `listeners`,
+`useSyncExternalStore`, server snapshot `false`) that is deliberately **not persisted** — every reload starts
+hidden. `toggleRevenueRevealed` is what the Overview eye button calls. On Overview, `fetchKPIs` no longer calls
+`/coaches/:id/monthly-revenue`: a separate `fetchRevenue` runs
+only once `useRevenueRevealed()` is true, an effect resets `revenue` to `null` when the gate closes (so the figure
+is not left in state), `useRefetchOnFocus` refetches it only `if (isRevenueRevealed())`, the KPI prints
+`t.privacy.hiddenValue` until revealed and shows its growth chip only when revealed. Originally the Summary screen
+showed a revenue card behind the same gate and fetched
+`/users/coaches/:coachId/trainees/:traineeId/history` per client; **that block was removed the same day** — see
+*Financial block removed* below.
+
+**`KPICard` (`action` slot).** The old component swapped `button` / `div` for `clickable`; it is now always a `div`,
+and `clickable` adds `role="button"`, `tabIndex={0}` and an `onKeyDown` for Enter/Space that ignores events coming
+from a nested button (`(e.target as HTMLElement).closest("button")`). The new optional `action?: React.ReactNode`
+renders beside the title inside a `<span>` whose `onClick` / `onKeyDown` call `stopPropagation`, so the eye button
+never triggers the card's own `onClick` and no `<button>` is nested inside another.
+
+**Deleted.** `frontend/components/dashboard/insights-view.tsx` (`git rm`). Nothing else imported it; the old
+`t.insights.*` keys did not exist, so no locale block was orphaned. Dead keys added during this work
+(`privacy.tapToReveal`, `summary.exercise.date` / `noChange` / `better` / `worse` / `daySeries`) were removed from
+both locales before closing.
+
+**Locales.** New blocks `privacy` (`showRevenue`, `hideRevenue`, `hiddenValue`) and `summary` (`periods`,
+`prevPeriod`, `nextPeriod`, `comparedWith`, `sections`, `periodTotals`, `coach`, `clients` — including `total` /
+`active` — and `exercise`) in `en.ts` and `es.ts`; `nav.insights` now reads *Summary* / *Resumen* and
+`header.insights` got the matching title and subtitle. Translation values are typed from `en.ts`, and every ES key
+mirrors EN.
+
+**Financial block removed (2026-12-15, after review).** The Summary screen no longer shows anything financial: the
+*Financial growth* section, the revenue card and its eye button are gone, and so are the per-client
+`GET /users/coaches/:coachId/trainees/:traineeId/history` requests — `SummaryView` now calls only
+`/coaches/:id/trainees`, `/trainees/:id/workout-plans` and the progression-summary endpoint. The two client
+counters survived as plain activity metrics, relocated into the *Client performance* section (keys
+`summary.clients.total` / `summary.clients.active`); `summary.sections.finance` and the whole `summary.finance`
+block (`revenue`, `revenueHidden`, `revenueHint`, `loadError`, `totalClients`, `activeClients`) were dropped from
+both locales, together with `ApiPayment`, `formatMoney`, the payments/revenue state, and `StatCard`'s `action`
+prop (nothing else used it — `KPICard`'s `action` slot stays, Overview still passes the eye button through it).
+`lib/revenue-privacy.ts` keeps its exported API and still gates the Overview card (only its header comment was
+reworded, like the `revenueRevealed` comment in `app/dashboard/page.tsx`); money now lives only on Overview and the
+Revenue screen. `t.privacy.*` stays in both locales for that toggle.
+
+**Validation (2026-12-15).** `node --check` on `controllers/workout.controller.js`, `models/Workout.js` and
+`routes/workout.routes.js`; `cd frontend && npx tsc --noEmit` clean, re-run after the dead locale keys were removed;
+`npm run build` after that cleanup: *Compiled successfully in 16.3s*, TypeScript finished, 16/16 static pages and
+all 16 routes listed, no error lines. The build outlives the 30 s shell wrapper, so the log was captured through a
+throwaway `build-check.cmd` started by a one-off scheduled task (background processes are killed when a shell call
+returns); the task and both temp files were removed afterwards. **ESLint was not run:** the repo carries no
+`eslint.config.*` / `.eslintrc*`, so ESLint 10 aborts with *couldn't find an eslint.config.* file* before linting
+anything — `npm run lint` (`eslint .`) has the same problem. **Not yet run:** a live call of the new route against
+staging (expect 400 for a span over 3700 days and comparison rows for a normal week) and browser QA (period
+switching, expanding a client row, retry after a failure, the eye toggle staying in sync between Overview and
+Summary and dropping the amount when hidden).
+
+**Validation of the finance removal (2026-12-15, later the same evening).** `node node_modules/typescript/bin/tsc
+--noEmit` in `frontend/` → clean (the incremental `tsconfig.tsbuildinfo` made it fit the 30 s shell window).
+`next build` itself still needs ~35 s, so it was run in its two official halves: `next build
+--experimental-build-mode compile` (*Compiled successfully in 13.1s*, all 16 routes) followed by `next build
+--experimental-build-mode generate` (16/16 static pages in 1255ms, no error lines) — the default build's *Running
+TypeScript…* phase was never reached before the shell cut it, which is why `tsc --noEmit` was run on its own.
+Scheduled tasks and `Start-Process` / detached `spawn` launches all failed to start anything this time (the task
+service only queues the job; the probe file was never written), so the compile/generate split is the workaround —
+temp probe files and the two tasks were deleted. Grep confirms `summary.finance`, `summary.sections.finance`,
+`ApiPayment` and `formatMoney` no longer appear anywhere under `frontend/`; `git status --short` shows only the ten
+expected modified files, the staged deletion of `insights-view.tsx` and the five new files. **Still pending:**
+browser QA of the trimmed Summary screen (no money, no eye button, no `/history` requests in the network tab), and
+the Overview eye toggle still hiding/showing the amount as before.
+
+**Coach row in a dropdown (2026-12-15, after review).** The coach's own block is no longer a flat section: the four
+tiles and the per-exercise progression now live inside `CoachSummaryRow`, a collapsible row that looks and behaves
+exactly like `ClientSummaryRow` (initials avatar, name, hint, chevron, `ChevronDown` rotating when open, body
+separated by `border-t`). The screen therefore prints **two** sections — *Your performance* (one row) and *Client
+performance* (counters + client rows) — and the old *Progression by exercise* section is gone. `summary.sections.progression`
+and the `StatCard` that used to be a local component of `summary-view.tsx` were removed; the tile now lives in
+`components/dashboard/summary-stat-card.tsx` and is imported by both the coach row and the client counters. The
+coach's window is still requested on mount (unlike a client row, which stays lazy until expanded) because the closed
+row prints the period totals in its header: subtitle `"{sessions} sessions · {sets} sets"` and a reps badge
+(`"{reps} reps"`), falling back to `t.common.loading` / `t.summary.exercise.loadError` while there is no summary.
+New locale keys under `summary.coach`: `you` (*Tú* / *You*, also the name fallback and the pill beside the name),
+`hint`, `repsValue`, `expand`, `collapse`. The expanded body shows the four tiles (reps / weight lifted / sessions /
+sets, `loading={coachLoading}` so a missing `userId` never flashes a zero) and then the same
+`ExerciseProgressionList` a client row renders, with `targetUserId` set to the coach id so an exercise thumbnail opens
+the coach's own record. `use-progression-summary.ts` header comment now documents that the coach's window is the one
+eager exception. Validation: `node node_modules/typescript/bin/tsc --noEmit` in `frontend/` → clean; browser QA of the
+collapsed/expanded coach row still pending.
 
 
 

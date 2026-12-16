@@ -15,14 +15,30 @@ interface KPICardProps {
   clickable?: boolean
   onClick?: () => void
   changeLabel?: string
+  /**
+   * Optional control rendered in the card header (the revenue eye toggle, for
+   * instance). The card is always a `div`, so the control can stay a real
+   * `<button>` while a clickable card exposes the same behaviour through
+   * `role="button"` — nesting buttons is invalid HTML.
+   */
+  action?: React.ReactNode
 }
 
-export function KPICard({ title, value, change, accentColor, icon, clickable, onClick, changeLabel = "vs last month" }: KPICardProps) {
-  const Component = clickable ? "button" : "div"
-  
+export function KPICard({ title, value, change, accentColor, icon, clickable, onClick, changeLabel = "vs last month", action }: KPICardProps) {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!clickable || (e.target as HTMLElement).closest("button")) return
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault()
+      onClick?.()
+    }
+  }
+
   return (
-    <Component
+    <div
+      role={clickable ? "button" : undefined}
+      tabIndex={clickable ? 0 : undefined}
       onClick={clickable ? onClick : undefined}
+      onKeyDown={handleKeyDown}
       className={cn(
         "relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#161b22] p-6 text-left w-full",
         clickable && "cursor-pointer transition-all hover:border-[#00ffff]/30 hover:shadow-[0_0_30px_rgba(0,255,255,0.15)]"
@@ -41,7 +57,19 @@ export function KPICard({ title, value, change, accentColor, icon, clickable, on
       
       <div className="relative flex items-start justify-between">
         <div className="space-y-3">
-          <p className="text-sm font-medium uppercase tracking-wider text-[#888888]">{title}</p>
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-medium uppercase tracking-wider text-[#888888]">{title}</p>
+            {action && (
+              // Clicking the control must never trigger the card's own onClick.
+              <span
+                className="inline-flex"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
+                {action}
+              </span>
+            )}
+          </div>
           <p 
             className="text-5xl tracking-tight text-white"
             style={{ fontWeight: 300 }}
@@ -74,6 +102,6 @@ export function KPICard({ title, value, change, accentColor, icon, clickable, on
           <div style={{ color: accentColor }}>{icon}</div>
         </div>
       </div>
-    </Component>
+    </div>
   )
 }
