@@ -4,6 +4,67 @@ const pool = require('../config/database');
 const { sendVerificationEmail, sendPasswordResetEmail, sendDeleteAccountEmail } = require('../utils/emailService');
 const { consumeInvite } = require('../services/coachInviteService');
 const { CoachLinkError } = require('../services/coachLinkService');
+const { resolveEffectiveSubscription, resolveEffectiveCoachLink } = require('../utils/subscription');
+
+/**
+ * The coach→trainee link (`coach_trainee`) that decides a trainee's payment
+ * status: the newest subscription row for that trainee, with the coach's name.
+ * `NULLS LAST` keeps a pending row (no end date yet) from shadowing a dated one.
+ */
+async function loadCoachLink(userId) {
+    try {
+        const coachSubResult = await pool.query(
+            `SELECT ct.subscription_status, ct.subscription_start_date, ct.subscription_end_date, ct.coach_id, u.name as coach_name 
+             FROM coach_trainee ct
+             JOIN users u ON u.id = ct.coach_id
+             WHERE ct.trainee_id = $1 
+             ORDER BY ct.subscription_end_date DESC NULLS LAST 
+             LIMIT 1`,
+            [userId]
+        );
+        return coachSubResult.rows[0] ?? null;
+    } catch (err) {
+        console.error('Error fetching coach subscription:', err);
+        return null;
+    }
+}
+
+/**
+ * The user profile every signed-in endpoint returns (login, Google sign-in,
+ * email verification and `GET /auth/me`). Keeping one builder means the cached
+ * session the web revalidates is byte-for-byte the one it got at sign-in.
+ *
+ * Raw columns stay in place for existing consumers (mobile, profile forms);
+ * `subscription` / `coachSubscription` carry the effective state computed by
+ * `utils/subscription`, so a client only has to render it.
+ */
+async function buildSessionPayload(user) {
+    const coachLink = user.role === 'trainee' ? await loadCoachLink(user.id) : null;
+    const subscription = resolveEffectiveSubscription(user);
+    const coachSubscription = user.role === 'trainee' ? resolveEffectiveCoachLink(coachLink) : null;
+
+    return {
+        id: user.id.toString(),
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        subscriptionStatus: user.subscription_status,
+        subscriptionTier: user.subscription_tier,
+        subscriptionStartDate: subscription.startDate,
+        subscriptionEndDate: subscription.endDate,
+        subscription,
+        coachSubscriptionStatus: coachLink ? coachLink.subscription_status : null,
+        coachSubscriptionEndDate: coachSubscription ? coachSubscription.endDate : null,
+        coachSubscription,
+        coachId: coachLink ? coachLink.coach_id : null,
+        coachName: coachLink ? coachLink.coach_name : null,
+        assigned_coach: coachLink ? coachLink.coach_name : null,
+        status: user.status,
+        referredBy: user.referred_by,
+        referralCode: user.referral_code,
+        referralDiscountUsed: user.referral_discount_used
+    };
+}
 
 /**
  * Builds the session payload (JWT + user profile) returned by every endpoint that
@@ -11,31 +72,6 @@ const { CoachLinkError } = require('../services/coachLinkService');
  * hand the client the exact same shape so the dashboard hydrates identically.
  */
 async function buildSessionResponse(user) {
-    let coachSubscription = null;
-    let coachId = null;
-    let coachName = null;
-
-    if (user.role === 'trainee') {
-        try {
-            const coachSubResult = await pool.query(
-                `SELECT ct.subscription_status, ct.subscription_end_date, ct.coach_id, u.name as coach_name 
-                 FROM coach_trainee ct
-                 JOIN users u ON u.id = ct.coach_id
-                 WHERE ct.trainee_id = $1 
-                 ORDER BY ct.subscription_end_date DESC 
-                 LIMIT 1`,
-                [user.id]
-            );
-            if (coachSubResult.rows.length > 0) {
-                coachSubscription = coachSubResult.rows[0];
-                coachId = coachSubResult.rows[0].coach_id;
-                coachName = coachSubResult.rows[0].coach_name;
-            }
-        } catch (err) {
-            console.error('Error fetching coach subscription:', err);
-        }
-    }
-
     const jwt = require('jsonwebtoken');
     const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_in_production';
     const token = jwt.sign(
@@ -53,23 +89,7 @@ async function buildSessionResponse(user) {
 
     return {
         token,
-        user: {
-            id: user.id.toString(),
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            subscriptionStatus: user.subscription_status,
-            subscriptionTier: user.subscription_tier,
-            coachSubscriptionStatus: coachSubscription ? coachSubscription.subscription_status : null,
-            coachSubscriptionEndDate: coachSubscription ? coachSubscription.subscription_end_date : null,
-            coachId,
-            coachName,
-            assigned_coach: coachName,
-            status: user.status,
-            referredBy: user.referred_by,
-            referralCode: user.referral_code,
-            referralDiscountUsed: user.referral_discount_used
-        }
+        user: await buildSessionPayload(user)
     };
 }
 
@@ -280,70 +300,10 @@ exports.login = async (req, res) => {
         const user = userAccount;
         console.log('User authenticated successfully');
 
-        // Check for Coach Subscription if Trainee
-        let coachSubscription = null;
-        let coachId = null;
-        let coachName = null;
-        if (user.role === 'trainee') {
-            try {
-                const coachSubResult = await pool.query(
-                    `SELECT ct.subscription_status, ct.subscription_end_date, ct.coach_id, u.name as coach_name 
-                     FROM coach_trainee ct
-                     JOIN users u ON u.id = ct.coach_id
-                     WHERE ct.trainee_id = $1 
-                     ORDER BY ct.subscription_end_date DESC 
-                     LIMIT 1`,
-                    [user.id]
-                );
-                if (coachSubResult.rows.length > 0) {
-                    coachSubscription = coachSubResult.rows[0];
-                    coachId = coachSubResult.rows[0].coach_id;
-                    coachName = coachSubResult.rows[0].coach_name;
-                }
-            } catch (err) {
-                console.error('Error fetching coach subscription:', err);
-            }
-        }
-
-        // Generate JWT token
-        const jwt = require('jsonwebtoken');
-        const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_in_production';
-
+        // Generate the session (JWT + profile, coach link and effective plan)
         console.log('Generating token...');
-        const token = jwt.sign(
-            {
-                id: user.id,
-                email: user.email,
-                role: user.role,
-                // Exercise names are rendered in this language. Existing tokens
-                // fall back to ?lang / Accept-Language until the next login.
-                language: user.language || 'es'
-            },
-            JWT_SECRET,
-            { expiresIn: '365d' } // Token expires in 365 days (1 year)
-        );
+        const responseData = await buildSessionResponse(user);
         console.log('Token generated successfully');
-
-        const responseData = {
-            token,
-            user: {
-                id: user.id.toString(),
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                subscriptionStatus: user.subscription_status,
-                subscriptionTier: user.subscription_tier,
-                coachSubscriptionStatus: coachSubscription ? coachSubscription.subscription_status : null,
-                coachSubscriptionEndDate: coachSubscription ? coachSubscription.subscription_end_date : null,
-                coachId: coachId,
-                coachName: coachName,
-                assigned_coach: coachName,
-                status: user.status,
-                referredBy: user.referred_by,
-                referralCode: user.referral_code,
-                referralDiscountUsed: user.referral_discount_used
-            }
-        };
         console.log('Sending response:', JSON.stringify(responseData));
 
         res.json(responseData);
@@ -443,69 +403,8 @@ exports.googleLogin = async (req, res) => {
             user.is_verified = true;
         }
 
-        // Generate JWT token
-        const jwt = require('jsonwebtoken');
-        const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_in_production';
-
-        const token = jwt.sign(
-            {
-                id: user.id,
-                email: user.email,
-                role: user.role,
-                // Exercise names are rendered in this language. Existing tokens
-                // fall back to ?lang / Accept-Language until the next login.
-                language: user.language || 'es'
-            },
-            JWT_SECRET,
-            { expiresIn: '365d' } // Token expires in 365 days (1 year)
-        );
-
-        let coachSubStatus = null;
-        let coachSubEnd = null;
-        let coachId = null;
-        let coachName = null;
-
-        if (user.role === 'trainee') {
-            try {
-                const coachSubResult = await pool.query(
-                    `SELECT ct.subscription_status, ct.subscription_end_date, ct.coach_id, u.name as coach_name 
-                     FROM coach_trainee ct
-                     JOIN users u ON u.id = ct.coach_id
-                     WHERE ct.trainee_id = $1 
-                     ORDER BY ct.subscription_end_date DESC 
-                     LIMIT 1`,
-                    [user.id]
-                );
-                if (coachSubResult.rows.length > 0) {
-                    coachSubStatus = coachSubResult.rows[0].subscription_status;
-                    coachSubEnd = coachSubResult.rows[0].subscription_end_date;
-                    coachId = coachSubResult.rows[0].coach_id;
-                    coachName = coachSubResult.rows[0].coach_name;
-                }
-            } catch(e) { console.error(e) }
-        }
-
-        res.json({
-            token,
-            inviteWarning,
-            user: {
-                id: user.id.toString(),
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                subscriptionStatus: user.subscription_status,
-                subscriptionTier: user.subscription_tier,
-                coachSubscriptionStatus: coachSubStatus,
-                coachSubscriptionEndDate: coachSubEnd,
-                coachId: coachId,
-                coachName: coachName,
-                assigned_coach: coachName,
-                status: user.status,
-                referredBy: user.referred_by,
-                referralCode: user.referral_code,
-                referralDiscountUsed: user.referral_discount_used
-            }
-        });
+        const session = await buildSessionResponse(user);
+        res.json({ ...session, inviteWarning });
     } catch (err) {
         console.error('Google login error:', err);
         res.status(500).json({
@@ -715,50 +614,10 @@ exports.getMe = async (req, res) => {
             return res.status(404).json({ error: 'Not Found', message: 'User not found' });
         }
 
-        let coachSubStatus = null;
-        let coachSubEnd = null;
-        let coachId = null;
-        let coachName = null;
-
-        if (user.role === 'trainee') {
-            try {
-                const coachSubResult = await pool.query(
-                    `SELECT ct.subscription_status, ct.subscription_end_date, ct.coach_id, u.name as coach_name 
-                     FROM coach_trainee ct
-                     JOIN users u ON u.id = ct.coach_id
-                     WHERE ct.trainee_id = $1 
-                     ORDER BY ct.subscription_end_date DESC 
-                     LIMIT 1`,
-                    [user.id]
-                );
-                if (coachSubResult.rows.length > 0) {
-                    coachSubStatus = coachSubResult.rows[0].subscription_status;
-                    coachSubEnd = coachSubResult.rows[0].subscription_end_date;
-                    coachId = coachSubResult.rows[0].coach_id;
-                    coachName = coachSubResult.rows[0].coach_name;
-                }
-            } catch(e) { console.error('Error fetching coach subscription in getMe:', e) }
-        }
-
-        res.json({
-            user: {
-                id: user.id.toString(),
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                subscriptionStatus: user.subscription_status,
-                subscriptionTier: user.subscription_tier,
-                coachSubscriptionStatus: coachSubStatus,
-                coachSubscriptionEndDate: coachSubEnd,
-                coachId: coachId,
-                coachName: coachName,
-                assigned_coach: coachName,
-                status: user.status,
-                referredBy: user.referred_by,
-                referralCode: user.referral_code,
-                referralDiscountUsed: user.referral_discount_used
-            }
-        });
+        // The web revalidates its cached session against this endpoint while a
+        // dashboard tab stays open, so the answer must never be a cached copy.
+        res.set('Cache-Control', 'no-store');
+        res.json({ user: await buildSessionPayload(user) });
     } catch (err) {
         console.error('Get Me error:', err);
         res.status(500).json({ error: 'Internal Server Error' });

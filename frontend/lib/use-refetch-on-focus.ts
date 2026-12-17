@@ -16,6 +16,11 @@ const MIN_GAP_MS = 30_000
  * Focus events raised within `MIN_GAP_MS` of the previous run (or of mount) are
  * collapsed: browsers fire both `visibilitychange` and `focus` when a window is
  * restored, and data is already fresh that soon after.
+ *
+ * `pageshow` is wired too: on mobile Safari/Chrome a page restored from the
+ * back/forward cache keeps its frozen DOM and neither remounts nor fires
+ * `visibilitychange`, which is exactly how a roster sat on a stale "Expired"
+ * badge after the coach renewed a client.
  */
 export function useRefetchOnFocus(callback: () => void) {
   // The listener is registered once, so it reads the newest callback from a ref
@@ -40,9 +45,11 @@ export function useRefetchOnFocus(callback: () => void) {
 
     document.addEventListener("visibilitychange", handle)
     window.addEventListener("focus", handle)
+    window.addEventListener("pageshow", handle)
     return () => {
       document.removeEventListener("visibilitychange", handle)
       window.removeEventListener("focus", handle)
+      window.removeEventListener("pageshow", handle)
     }
   }, [])
 }

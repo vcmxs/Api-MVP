@@ -15,6 +15,10 @@ export function getNotificationConfig(type: string, iconClassName = "h-4 w-4"): 
   // Checked before the generic matches: a release note is an announcement, not
   // a workout or a reminder, so it gets its own gold sparkle.
   if (t === "release_note") return { accentColor: "#ffd700", icon: <Sparkles className={iconClassName} /> }
+  // Activation rows back the one-off celebration popup; keep their accents in
+  // sync with `PlanActivationPopup` (gold for a coach plan, green for a trainee).
+  if (t === "subscription_activated") return { accentColor: "#ffd700", icon: <Sparkles className={iconClassName} /> }
+  if (t === "trainee_subscription_activated") return { accentColor: "#00ff88", icon: <CheckCircle className={iconClassName} /> }
   if (t.includes("completed")) return { accentColor: "#00ff88", icon: <CheckCircle className={iconClassName} /> }
   if (t.includes("assigned") || t.includes("workout")) return { accentColor: "#00ffff", icon: <Dumbbell className={iconClassName} /> }
   if (t.includes("expiring")) return { accentColor: "#ffd700", icon: <AlertTriangle className={iconClassName} /> }

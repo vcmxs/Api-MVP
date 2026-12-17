@@ -51,6 +51,12 @@ const TEMPLATES = {
         releaseNoteTitle: "What's new in Dupla",
         releaseNoteBody: 'Version {version} is available. Open Novedades to see the latest updates.',
         releaseNoteBodyAnon: 'There are new updates available',
+        subscriptionActivatedTitle: 'Congratulations! Your plan is active',
+        subscriptionActivatedBody: 'Thank you for trusting Dupla! Your {tier} plan is active until {date}.',
+        subscriptionActivatedBodyNoDate: 'Thank you for trusting Dupla! Your {tier} plan is now active.',
+        traineeSubscriptionActivatedTitle: 'Subscription Activated',
+        traineeSubscriptionActivatedBody: 'Your subscription with {name} was activated. It closes on {date}.',
+        traineeSubscriptionActivatedBodyNoDate: 'Your subscription with {name} was activated.',
     },
     es: {
         fallbackTitle: 'Notificación',
@@ -95,6 +101,12 @@ const TEMPLATES = {
         releaseNoteTitle: 'Novedades en Dupla',
         releaseNoteBody: 'La versión {version} ya está disponible. Abre Novedades para ver los cambios.',
         releaseNoteBodyAnon: 'Hay nuevas actualizaciones disponibles',
+        subscriptionActivatedTitle: '¡Felicitaciones! Tu plan está activo',
+        subscriptionActivatedBody: '¡Gracias por confiar en Dupla! Tu plan {tier} está activo hasta el {date}.',
+        subscriptionActivatedBodyNoDate: '¡Gracias por confiar en Dupla! Tu plan {tier} ya está activo.',
+        traineeSubscriptionActivatedTitle: '¡Mensualidad activada!',
+        traineeSubscriptionActivatedBody: 'Tu mensualidad con {name} fue activada. Cierra el {date}.',
+        traineeSubscriptionActivatedBodyNoDate: 'Tu mensualidad con {name} fue activada.',
     },
 };
 
@@ -109,6 +121,41 @@ function fill(template, params) {
 function normalizeLanguage(language) {
     const code = String(language || DEFAULT_LANGUAGE).toLowerCase().slice(0, 2);
     return TEMPLATES[code] ? code : DEFAULT_LANGUAGE;
+}
+
+/**
+ * Push copy is sent in the recipient's language, so dates are formatted here.
+ * `YYYY-MM-DD` values are split by hand (never `new Date('YYYY-MM-DD')`, which
+ * parses as UTC midnight and prints the previous day in western timezones) and
+ * formatted in UTC so the day never drifts.
+ */
+function formatNotificationDate(value, language) {
+    if (!value) return '';
+    const text = String(value).trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
+    let year;
+    let month;
+    let day;
+    if (match) {
+        year = Number(match[1]);
+        month = Number(match[2]);
+        day = Number(match[3]);
+    } else {
+        const parsed = new Date(text);
+        if (Number.isNaN(parsed.getTime())) return text;
+        year = parsed.getFullYear();
+        month = parsed.getMonth() + 1;
+        day = parsed.getDate();
+    }
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (Number.isNaN(date.getTime())) return text;
+    const locale = normalizeLanguage(language) === 'en' ? 'en-US' : 'es-ES';
+    return new Intl.DateTimeFormat(locale, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+    }).format(date);
 }
 
 /**
@@ -230,6 +277,30 @@ function buildNotificationText(type, params = {}, language = DEFAULT_LANGUAGE, f
                 title: t.releaseNoteTitle,
                 body: p.version ? fill(t.releaseNoteBody, p) : t.releaseNoteBodyAnon,
             };
+
+        // Coach plan (re)activated by an admin: also the row the dashboard
+        // celebration popup reads, so it is only created for a genuine new period.
+        case 'subscription_activated': {
+            const date = formatNotificationDate(p.date, language);
+            return {
+                title: t.subscriptionActivatedTitle,
+                body: date
+                    ? fill(t.subscriptionActivatedBody, { ...p, date })
+                    : fill(t.subscriptionActivatedBodyNoDate, p),
+            };
+        }
+
+        // Coach confirmed the monthly payment for a trainee. `name` is the coach
+        // and `date` the period's closing date.
+        case 'trainee_subscription_activated': {
+            const date = formatNotificationDate(p.date, language);
+            return {
+                title: t.traineeSubscriptionActivatedTitle,
+                body: date
+                    ? fill(t.traineeSubscriptionActivatedBody, { ...p, date })
+                    : fill(t.traineeSubscriptionActivatedBodyNoDate, p),
+            };
+        }
 
         default:
             return {

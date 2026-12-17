@@ -45,6 +45,9 @@ import { MoodCheckinSheet, RoutineMoodBlock, moodFace, type MoodCheckin, type Mo
 import {
   DragHandle, ReorderArrows, SupersetToggle, groupLabel, linkAccent, linkedGroupSize, linkRingClass, moveItem, newExerciseRowId, useExerciseReorder,
 } from "./exercise-reorder"
+import { useNow } from "@/lib/use-now"
+import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
+import { coachSubscriptionFromUser } from "@/lib/subscription"
 
 
 // ── Set-table layout ──────────────────────────────────────────────────────
@@ -2322,6 +2325,11 @@ function WorkoutBuilderSheet({ open, onOpenChange, onSave, saving }: {
 export function WorkoutsView() {
   const { t } = useT()
   const dateLocale = useDateLocale()
+  // Derived at render from the session + the minute tick instead of being
+  // frozen in state by `fetchWorkouts`: a payment that lapses while the tab is
+  // open locks the cards on the next tick, and a renewal unlocks them.
+  const now = useNow()
+  const isExpired = coachSubscriptionFromUser(getUserInfo(), now)?.expired === true
   const [workouts, setWorkouts] = useState<DisplayWorkout[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -2334,7 +2342,6 @@ export function WorkoutsView() {
   const [assignModalOpen, setAssignModalOpen] = useState(false)
   const [assigningWorkoutId, setAssigningWorkoutId] = useState<number | null>(null)
   const [statusFilter, setStatusFilter] = useState<"all" | "completed" | "assigned" | "pending">("all")
-  const [isExpired, setIsExpired] = useState(false)
   const [viewMode, setViewMode] = useState<"list" | "calendar">("calendar")
   const [calendarDate, setCalendarDate] = useState(() => {
     const d = new Date()
@@ -2372,13 +2379,6 @@ export function WorkoutsView() {
     // Read user fresh on every call — avoids stale closure from initial render
     const user = getUserInfo()
     if (!user?.id) { setError(t.workouts.notLoggedIn); setLoading(false); return }
-    
-    // Calculate expiry
-    const endDate = user?.coachSubscriptionEndDate ?? user?.coach_subscription_end_date
-    if (endDate) {
-      const diff = new Date(endDate).getTime() - new Date().getTime()
-      setIsExpired(Math.ceil(diff / (1000 * 60 * 60 * 24)) < 0)
-    }
 
     setLoading(true); setError("")
     try {
@@ -2399,6 +2399,10 @@ export function WorkoutsView() {
   }, [])
 
   useEffect(() => { fetchWorkouts() }, [fetchWorkouts])
+
+  // A coach assigning a routine (or renewing a payment) is only seen here when
+  // the tab comes back to the foreground.
+  useRefetchOnFocus(fetchWorkouts)
 
   // ── Actions ───────────────────────────────────────────────────────────
 

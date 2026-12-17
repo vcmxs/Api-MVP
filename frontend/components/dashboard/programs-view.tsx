@@ -17,6 +17,7 @@ import { format } from "date-fns"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { isPaymentInactive } from "@/lib/trainee-payment"
+import { effectivePlanTierFromUser } from "@/lib/subscription"
 import { getCoachNoteDraft, serializeCoachNote } from "@/lib/exercise-notes"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { EffortFields, type EffortPatch } from "./effort-fields"
@@ -1832,10 +1833,9 @@ function AssignPlanModal({ plan, open, onOpenChange, onAssigned }: {
     apiFetch<AssignTrainee[] | { trainees: AssignTrainee[] }>(`/coaches/${user.id}/trainees`)
       .then(d => {
         const fetched = Array.isArray(d) ? d : ((d as { trainees: AssignTrainee[] }).trainees ?? [])
-        const endDate = user.subscription_end_date ?? user.subscriptionEndDate ?? user.subscriptionExpiry ?? user.coachSubscriptionEndDate ?? user.coach_subscription_end_date
-        const isSubExpired = endDate ? new Date(endDate).getTime() < Date.now() : false
-        const rawTier = user.subscriptionTier ?? user.subscription_tier ?? "starter"
-        const userTier = isSubExpired ? "starter" : rawTier
+        // Effective plan read from the freshest cached session (kept current by
+        // `SessionProvider`): a lapsed paid period already counts as Starter.
+        const userTier = effectivePlanTierFromUser(getUserInfo() ?? user)
         const currentLimit = getTraineeLimit(userTier)
         // Not assignable when out of the coach's plan slots *or* when the
         // coach-assigned payment is not live — the rule `TraineesView` already

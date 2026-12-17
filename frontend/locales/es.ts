@@ -154,6 +154,11 @@ const es: TranslationKeys = {
     loadingTrainees: "Cargando clientes...",
     blocked: "Bloqueado",
     active: "Activo",
+    expired: "Vencida",
+    inactive: "Inactiva",
+    locked: "Bloqueado",
+    expiredOn: "Vencida el {date}",
+    activeUntil: "Hasta {date}",
     shareTitle: "Invita a tus clientes",
     shareHint: "Comparte este link: quien se registre con él aparece directo en tu lista de clientes.",
     shareCopy: "Copiar link",
@@ -214,8 +219,8 @@ const es: TranslationKeys = {
 
   // ── Trainee Overview (trainee dashboard) ─────────────────────────────────
   traineeOverview: {
-    subscriptionExpiringBanner: "Tu suscripción vence en {days} días. Renuévala para no perder el acceso.",
-    subscriptionExpiredBanner: "Tu suscripción ha VENCIDO. Contacta a tu entrenador para renovarla.",
+    subscriptionExpiringBanner: "Tu suscripción vence en {days} días (el {date}). Renuévala para no perder el acceso.",
+    subscriptionExpiredBanner: "Tu suscripción VENCIÓ el {date}. Contacta a tu entrenador para renovarla.",
     subscriptionExpiredAlert: "Tu suscripción ha vencido. Contacta a tu entrenador para reanudar tu entrenamiento.",
     statusLabel: "ESTADO",
     expiresInLabel: "VENCE EN",
@@ -908,6 +913,18 @@ const es: TranslationKeys = {
     currentPlan: "Plan Actual",
   },
 
+  // ── Avisos de suscripción (inicio del coach + sección de clientes) ─────────
+  subscriptionAlerts: {
+    planExpiredTitle: "Tu suscripción venció el {date}",
+    planExpiredBody: "Tu cuenta quedó en el plan Starter (1 cliente). Renueva para recuperar la capacidad de tu plan — tus clientes actuales siguen vinculados.",
+    planExpiringTitle: "Tu plan {tier} vence el {date}",
+    planExpiringBody: "Te quedan {days} días. Renueva para mantener la capacidad de clientes.",
+    planFinalTitle: "Tu suscripción vence el {date}",
+    planFinalBody: "Te queda 1 día. Renueva para mantener la capacidad de tus clientes.",
+    dismiss: "Descartar aviso",
+    clientsExpiredTitle: "{count} clientes con pago vencido",
+  },
+
   // ── Register Page ─────────────────────────────────────────────────────────
   registerPage: {
     title: "Crear Cuenta",
@@ -1117,10 +1134,22 @@ const es: TranslationKeys = {
     releaseNoteTitle: "Novedades en Dupla",
     releaseNoteBody: "La versión {version} ya está disponible. Abre Novedades para ver los cambios.",
     releaseNoteBodyAnon: "Hay nuevas actualizaciones disponibles",
+    subscriptionActivatedTitle: "¡Felicitaciones! Tu plan está activo",
+    subscriptionActivatedBody: "¡Gracias por confiar en Dupla! Tu plan {tier} está activo hasta el {date}.",
+    subscriptionActivatedBodyNoDate: "¡Gracias por confiar en Dupla! Tu plan {tier} ya está activo.",
+    traineeSubscriptionActivatedTitle: "¡Mensualidad activada!",
+    traineeSubscriptionActivatedBody: "Tu mensualidad con {name} fue activada. Cierra el {date}.",
+    traineeSubscriptionActivatedBodyNoDate: "Tu mensualidad con {name} fue activada.",
     notificationFallback: "Notificación",
     messageTitle: "Nuevo mensaje de {name}",
     messageTitleAnon: "Nuevo mensaje",
     markRead: "Marcar como leída",
+  },
+
+  // ── Popup de activación de plan / mensualidad ─────────────────────────────
+  planActivation: {
+    cta: "¡A entrenar!",
+    close: "Cerrar",
   },
 
   // ── Win-Win View ──────────────────────────────────────────────────────────

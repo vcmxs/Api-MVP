@@ -2,6 +2,15 @@
 const User = require('../models/User');
 const pool = require('../config/database');
 const { linkTraineeToCoach, CoachLinkError } = require('../services/coachLinkService');
+const { resolveEffectiveSubscription, resolveEffectiveCoachLink } = require('../utils/subscription');
+const { createNotification } = require('./notification.controller');
+
+// Local YYYY-MM-DD (never shifts the day, unlike toISOString on a date-only value)
+function toDateOnly(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return undefined;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 /**
  * Get user details
@@ -9,7 +18,7 @@ const { linkTraineeToCoach, CoachLinkError } = require('../services/coachLinkSer
 exports.getUserById = async (req, res) => {
     try {
         const result = await pool.query(
-            'SELECT id, name, email, role, subscription_status, subscription_tier, referral_code, referred_by, referral_discount_used FROM users WHERE id = $1',
+            'SELECT id, name, email, role, subscription_status, subscription_tier, subscription_start_date, subscription_end_date, referral_code, referred_by, referral_discount_used FROM users WHERE id = $1',
             [req.params.userId]
         );
 
@@ -19,21 +28,33 @@ exports.getUserById = async (req, res) => {
 
         const user = result.rows[0];
 
+        // Effective plan: an admin renewal or a lapse is visible on the next read
+        // without waiting for the cron or a re-login.
+        const subscription = resolveEffectiveSubscription(user);
+        user.subscription = subscription;
+        user.subscription_expired = subscription.expired;
+        user.subscription_days_left = subscription.daysLeft;
+
         // If trainee, fetch coach subscription status
         if (user.role === 'trainee') {
             const coachSubResult = await pool.query(
-                `SELECT subscription_status, subscription_end_date, coach_id 
+                `SELECT subscription_status, subscription_start_date, subscription_end_date, coach_id 
                  FROM coach_trainee 
                  WHERE trainee_id = $1 
-                 ORDER BY subscription_end_date DESC 
+                 ORDER BY subscription_end_date DESC NULLS LAST 
                  LIMIT 1`,
                 [user.id]
             );
-            if (coachSubResult.rows.length > 0) {
-                user.coach_subscription_status = coachSubResult.rows[0].subscription_status;
-                user.coach_subscription_end_date = coachSubResult.rows[0].subscription_end_date;
-                user.assigned_coach_id = coachSubResult.rows[0].coach_id;
+            const coachLink = coachSubResult.rows[0] ?? null;
+            if (coachLink) {
+                user.coach_subscription_status = coachLink.subscription_status;
+                user.coach_subscription_end_date = coachLink.subscription_end_date;
+                user.assigned_coach_id = coachLink.coach_id;
             }
+            const coachSubscription = resolveEffectiveCoachLink(coachLink);
+            user.coachSubscription = coachSubscription;
+            user.coach_subscription_expired = coachSubscription.expired;
+            user.coach_subscription_days_left = coachSubscription.daysLeft;
         }
 
         res.json(user);
@@ -59,7 +80,26 @@ exports.getCoachTrainees = async (req, res) => {
             [req.params.coachId]
         );
 
-        res.json({ trainees: result.rows });
+        // The roster prints each client's payment state, so the effective flag
+        // and countdown travel with the row: the coach list stays right after a
+        // lapse or a renewal without the client having to re-derive the rule.
+        const now = new Date();
+        const trainees = result.rows.map((row) => {
+            const link = resolveEffectiveCoachLink(
+                {
+                    subscription_status: row.coach_subscription_status,
+                    subscription_end_date: row.coach_subscription_end_date,
+                },
+                now
+            );
+            return {
+                ...row,
+                coach_subscription_expired: link.expired,
+                coach_subscription_days_left: link.daysLeft,
+            };
+        });
+
+        res.json({ trainees });
     } catch (err) {
         console.error('Get trainees error:', err);
         res.status(500).json({ error: 'Internal Server Error', message: err.message });
@@ -122,6 +162,15 @@ exports.getUserProfile = async (req, res) => {
             return res.status(404).json({ error: 'Not Found', message: 'User not found' });
         }
 
+        // Effective plan of the account itself (coach tiers, or the trainee's own
+        // users row), same shape the session payload carries. Computed before the
+        // trainee block below, which overrides `subscription_start_date` with the
+        // coach link's start.
+        const subscription = resolveEffectiveSubscription(user);
+        user.subscription = subscription;
+        user.subscription_expired = subscription.expired;
+        user.subscription_days_left = subscription.daysLeft;
+
         // If user is a trainee, fetch assigned coach AND subscription info
         if (user.role === 'trainee') {
             let coachQuery = `
@@ -145,21 +194,29 @@ exports.getUserProfile = async (req, res) => {
                 console.log('Filtering by requesting coach ID:', req.user.id);
             } else {
                 // Otherwise show latest (for trainee viewing self)
-                coachQuery += ` ORDER BY ct.subscription_end_date DESC LIMIT 1`;
+                coachQuery += ` ORDER BY ct.subscription_end_date DESC NULLS LAST LIMIT 1`;
                 console.log('Showing latest subscription (Trainee View or Other)');
             }
 
             const coachResult = await pool.query(coachQuery, queryParams);
 
             console.log('Coach Result Rows:', coachResult.rows.length);
-            if (coachResult.rows.length > 0) {
-                console.log('Found Status:', coachResult.rows[0].subscription_status);
-                user.assigned_coach = coachResult.rows[0].coach_name;
-                user.coach_id = coachResult.rows[0].coach_id;
-                user.coach_subscription_status = coachResult.rows[0].subscription_status;
-                user.coach_subscription_end_date = coachResult.rows[0].subscription_end_date;
-                user.subscription_start_date = coachResult.rows[0].subscription_start_date; // Override default
+            const coachLink = coachResult.rows[0] ?? null;
+            if (coachLink) {
+                console.log('Found Status:', coachLink.subscription_status);
+                user.assigned_coach = coachLink.coach_name;
+                user.coach_id = coachLink.coach_id;
+                user.coach_subscription_status = coachLink.subscription_status;
+                user.coach_subscription_end_date = coachLink.subscription_end_date;
+                user.subscription_start_date = coachLink.subscription_start_date; // Override default
             }
+
+            // Effective payment state of the coach→trainee link, computed on the
+            // server clock so the client only renders it (see utils/subscription).
+            const coachSubscription = resolveEffectiveCoachLink(coachLink);
+            user.coachSubscription = coachSubscription;
+            user.coach_subscription_expired = coachSubscription.expired;
+            user.coach_subscription_days_left = coachSubscription.daysLeft;
         }
 
         res.json(user);
@@ -410,6 +467,29 @@ exports.updateTraineeSubscription = async (req, res) => {
         );
 
         await client.query('COMMIT'); // Commit Transaction
+
+        // The trainee gets a one-off "monthly payment activated" celebration.
+        // The notification row is the flag: the dashboard popup shows it while
+        // unread and closing the popup marks it read, so it shows only once.
+        // The cancel branch above returns early and never notifies.
+        try {
+            const [coachRes, linkRes] = await Promise.all([
+                pool.query('SELECT name FROM users WHERE id = $1', [coachId]),
+                pool.query(
+                    'SELECT subscription_end_date FROM coach_trainee WHERE coach_id = $1 AND trainee_id = $2',
+                    [coachId, traineeId]
+                ),
+            ]);
+            const storedEnd = linkRes.rows[0]?.subscription_end_date ?? endDate;
+            const params = {
+                name: coachRes.rows[0]?.name || 'Coach',
+                ...(storedEnd ? { date: toDateOnly(storedEnd) } : {}),
+            };
+            await createNotification(traineeId, JSON.stringify(params), JSON.stringify(params), 'trainee_subscription_activated', null);
+        } catch (notifErr) {
+            // Notification problems must never undo or fail the activation.
+            console.error('[Notifications] Failed to create trainee_subscription_activated:', notifErr.message);
+        }
 
         if (req.io) {
             req.io.to(`user_${traineeId}`).emit('subscription_updated', {

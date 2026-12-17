@@ -4,6 +4,9 @@ import { useState, useEffect } from "react"
 import { DollarSign, Clock, AlertTriangle, Filter, X, Download, Loader2, ChevronDown, Bell, CalendarDays, CreditCard } from "lucide-react"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { cn, getLocalISOString } from "@/lib/utils"
+import { useNow } from "@/lib/use-now"
+import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
+import { formatSubscriptionDate, resolveEffectiveCoachLink } from "@/lib/subscription"
 
 interface Payment {
   id?: number
@@ -65,8 +68,15 @@ function ManageSubscriptionModal({ trainee, coachId, onClose, onUpdated }: Manag
   const [success, setSuccess] = useState("")
   const [confirmCancel, setConfirmCancel] = useState(false)
 
-  const isActive = trainee.coachSubscriptionStatus === "active" ||
-    (trainee.coachSubscriptionEndDate ? new Date(trainee.coachSubscriptionEndDate) >= new Date() : false)
+  const now = useNow()
+  // Same rule as the roster badge: a payment whose end date already passed is
+  // not live even while the row still says "active".
+  const link = resolveEffectiveCoachLink(
+    { status: trainee.coachSubscriptionStatus, endDate: trainee.coachSubscriptionEndDate },
+    now
+  )
+  const isActive = !link.expired
+  const isOverdue = link.expired
 
   useEffect(() => {
     setLoadingHistory(true)
@@ -163,14 +173,14 @@ function ManageSubscriptionModal({ trainee, coachId, onClose, onUpdated }: Manag
               <div className="text-right">
                 <p className="text-xs text-[#555555]">Ends</p>
                 <p className="text-sm font-bold text-white">
-                  {new Date(trainee.coachSubscriptionEndDate).toLocaleDateString()}
+                  {formatSubscriptionDate(trainee.coachSubscriptionEndDate, "en")}
                 </p>
               </div>
             )}
           </div>
 
           {/* Send Reminder (overdue) */}
-          {trainee.status === "overdue" && (
+          {isOverdue && (
             <button
               onClick={handleRemind}
               disabled={reminding}
@@ -318,6 +328,9 @@ function ManageSubscriptionModal({ trainee, coachId, onClose, onUpdated }: Manag
 
 export function RevenueView() {
   const user = getUserInfo()
+  // Minute tick: a payment that lapses while this screen is open turns the row
+  // overdue without waiting for a reload (see lib/subscription).
+  const now = useNow()
   const [trainees, setTrainees] = useState<TraineeRow[]>([])
   const [allPayments, setAllPayments] = useState<Payment[]>([])
   const [loading, setLoading] = useState(true)
@@ -390,27 +403,34 @@ export function RevenueView() {
     loadData()
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Renewals are applied from this very screen (or from the client page); when
+  // the coach comes back to the tab, the rosters and amounts are re-read.
+  useRefetchOnFocus(loadData)
+
   const togglePending = (id: number) => {
     setPendingIds(prev => {
       const next = new Set(prev)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
-    setTrainees(prev => prev.map(t => {
-      if (t.id !== id) return t
-      const endDate = t.coachSubscriptionEndDate
-      const isOverdue = endDate ? new Date(endDate) < new Date() : false
-      if (isOverdue) return t
-      const wasPending = pendingIds.has(id)
-      return { ...t, status: wasPending ? "paid" : "pending" }
-    }))
   }
 
-  const totalRevenue = allPayments.reduce((s, p) => s + parseFloat(String(p.amount || 0)), 0)
-  const pendingAmount = trainees.filter(t => t.status === "pending").reduce((s, t) => s + t.lastAmount, 0)
-  const pendingCount = trainees.filter(t => t.status === "pending").length
+  // Payment status is date-derived, so it is recomputed on every render from
+  // the stored dates instead of being frozen at fetch time.
+  const traineesWithStatus = trainees.map(t => {
+    const overdue = resolveEffectiveCoachLink(
+      { status: t.coachSubscriptionStatus, endDate: t.coachSubscriptionEndDate },
+      now
+    ).expired
+    const status: TraineeRow["status"] = overdue ? "overdue" : pendingIds.has(t.id) ? "pending" : "paid"
+    return { ...t, status }
+  })
 
-  const filtered = trainees.filter(t => filter === "all" || t.status === filter)
+  const totalRevenue = allPayments.reduce((s, p) => s + parseFloat(String(p.amount || 0)), 0)
+  const pendingAmount = traineesWithStatus.filter(t => t.status === "pending").reduce((s, t) => s + t.lastAmount, 0)
+  const pendingCount = traineesWithStatus.filter(t => t.status === "pending").length
+
+  const filtered = traineesWithStatus.filter(t => filter === "all" || t.status === filter)
 
   // Group payments by month for the modal
   const grouped: { title: string; items: Payment[] }[] = []
@@ -435,8 +455,7 @@ export function RevenueView() {
     URL.revokeObjectURL(url)
   }
 
-  const now = new Date()
-  const monthLabel = now.toLocaleString("default", { month: "long", year: "numeric" }).toUpperCase()
+  const monthLabel = new Date(now).toLocaleString("default", { month: "long", year: "numeric" }).toUpperCase()
 
   return (
     <div className="space-y-6">

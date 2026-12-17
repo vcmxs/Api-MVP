@@ -152,6 +152,11 @@ const en = {
     loadingTrainees: "Loading clients...",
     blocked: "Blocked",
     active: "Active",
+    expired: "Expired",
+    inactive: "Inactive",
+    locked: "Locked",
+    expiredOn: "Expired on {date}",
+    activeUntil: "Until {date}",
     shareTitle: "Invite your clients",
     shareHint: "Share this link — whoever signs up with it lands directly in your client list.",
     shareCopy: "Copy link",
@@ -212,8 +217,8 @@ const en = {
 
   // ── Trainee Overview (trainee dashboard) ───────────────────────────────────
   traineeOverview: {
-    subscriptionExpiringBanner: "Your subscription expires in {days} days. Please renew to avoid losing access.",
-    subscriptionExpiredBanner: "Your subscription has EXPIRED. Please contact your coach to renew.",
+    subscriptionExpiringBanner: "Your subscription expires in {days} days (on {date}). Please renew to avoid losing access.",
+    subscriptionExpiredBanner: "Your subscription EXPIRED on {date}. Please contact your coach to renew.",
     subscriptionExpiredAlert: "Your subscription has expired. Please contact your coach to resume your training.",
     statusLabel: "STATUS",
     expiresInLabel: "EXPIRES IN",
@@ -906,6 +911,18 @@ const en = {
     currentPlan: "Current Plan",
   },
 
+  // ── Subscription alerts (coach home + clients section) ─────────────────────
+  subscriptionAlerts: {
+    planExpiredTitle: "Your subscription expired on {date}",
+    planExpiredBody: "Your account is now on Starter (1 client). Renew to recover your plan's client capacity — your existing clients stay linked.",
+    planExpiringTitle: "Your {tier} plan expires on {date}",
+    planExpiringBody: "You have {days} days left. Renew to keep your client capacity.",
+    planFinalTitle: "Your subscription expires on {date}",
+    planFinalBody: "1 day left. Renew to keep your client capacity.",
+    dismiss: "Dismiss alert",
+    clientsExpiredTitle: "{count} clients with an expired payment",
+  },
+
   // ── Register Page ─────────────────────────────────────────────────────────
   registerPage: {
     title: "Create Account",
@@ -1115,10 +1132,22 @@ const en = {
     releaseNoteTitle: "What's new in Dupla",
     releaseNoteBody: "Version {version} is available. Open Novedades to see the latest updates.",
     releaseNoteBodyAnon: "There are new updates available",
+    subscriptionActivatedTitle: "Congratulations! Your plan is active",
+    subscriptionActivatedBody: "Thank you for trusting Dupla! Your {tier} plan is active until {date}.",
+    subscriptionActivatedBodyNoDate: "Thank you for trusting Dupla! Your {tier} plan is now active.",
+    traineeSubscriptionActivatedTitle: "Subscription Activated",
+    traineeSubscriptionActivatedBody: "Your subscription with {name} was activated. It closes on {date}.",
+    traineeSubscriptionActivatedBodyNoDate: "Your subscription with {name} was activated.",
     notificationFallback: "Notification",
     messageTitle: "New message from {name}",
     messageTitleAnon: "New message",
     markRead: "Mark as read",
+  },
+
+  // ── Plan / monthly payment activation popup ───────────────────────────────
+  planActivation: {
+    cta: "Let's train!",
+    close: "Close",
   },
 
   // ── Win-Win View ──────────────────────────────────────────────────────────

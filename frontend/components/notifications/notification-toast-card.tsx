@@ -1,13 +1,15 @@
 "use client"
 
 import { X } from "lucide-react"
-import { formatNotification } from "@/lib/notifications"
+import { formatNotification, type NotificationLanguage } from "@/lib/notifications"
 import type { RawNotification } from "@/lib/notifications"
 import { formatTimeAgo, getNotificationConfig } from "@/lib/notification-display"
 
 interface NotificationToastCardProps {
   notification: RawNotification
   t: any
+  /** UI language, used to format date params in the copy. */
+  language?: NotificationLanguage
   onDismiss: () => void
   onOpen: () => void
 }
@@ -16,8 +18,8 @@ interface NotificationToastCardProps {
  * Compact, truncated popup for a single notification. Full text always remains
  * available in the notifications view; here the body is clamped to two lines.
  */
-export function NotificationToastCard({ notification, t, onDismiss, onOpen }: NotificationToastCardProps) {
-  const { title, body } = formatNotification(notification, t)
+export function NotificationToastCard({ notification, t, language = "es", onDismiss, onOpen }: NotificationToastCardProps) {
+  const { title, body } = formatNotification(notification, t, language)
   const { accentColor, icon } = getNotificationConfig(notification.type)
   const time = formatTimeAgo(notification.createdAt ?? notification.created_at, t)
 

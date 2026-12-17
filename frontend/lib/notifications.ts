@@ -22,6 +22,31 @@ interface Formatted {
   body: string
 }
 
+export type NotificationLanguage = "es" | "en"
+
+const DATE_LOCALES: Record<NotificationLanguage, string> = { es: "es-ES", en: "en-US" }
+
+/**
+ * Localized short date from a `date` param. `YYYY-MM-DD` strings are split by
+ * hand (never `new Date("YYYY-MM-DD")`, which is UTC midnight and prints the
+ * previous day in western timezones); full timestamps fall back to `Date`.
+ */
+function formatDateParam(value: string | undefined, language: NotificationLanguage): string {
+  if (!value) return ""
+  const text = value.trim()
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text)
+  let date: Date | null = null
+  if (match) {
+    const local = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    if (!Number.isNaN(local.getTime())) date = local
+  } else {
+    const parsed = new Date(text)
+    if (!Number.isNaN(parsed.getTime())) date = parsed
+  }
+  if (!date) return text
+  return date.toLocaleDateString(DATE_LOCALES[language], { day: "numeric", month: "short", year: "numeric" })
+}
+
 // Try to parse a string as JSON; return {} on failure
 function tryParse(s?: string): Record<string, string> {
   if (!s || !s.trim().startsWith("{")) return {}
@@ -43,7 +68,11 @@ export function parseNotificationParams(n: RawNotification): Record<string, stri
   return { ...tryParse(n.title), ...tryParse(n.message ?? n.body) }
 }
 
-export function formatNotification(n: RawNotification, t?: any): Formatted {
+export function formatNotification(
+  n: RawNotification,
+  t?: any,
+  language: NotificationLanguage = "es",
+): Formatted {
   const type = (n.type ?? "").toLowerCase()
   const nv = t?.notificationsView as Record<string, string> | undefined
 
@@ -67,6 +96,9 @@ export function formatNotification(n: RawNotification, t?: any): Formatted {
   // Drops the "({date})" fragment when the row has no date param
   const withDate = (template: string): string =>
     params.date ? fill(template, params) : template.replace(/\s*\(\{date\}\)/, "")
+
+  // Localized date for the activation templates (formatted per the UI language)
+  const dateText = formatDateParam(params.date, language)
 
   let title = ""
   let body = ""
@@ -186,6 +218,22 @@ export function formatNotification(n: RawNotification, t?: any): Formatted {
       body = params.version
         ? fill(dict("Version {version} is available. Open Settings to see the latest updates.", "releaseNoteBody"), params)
         : dict("There are new updates available", "releaseNoteBodyAnon")
+      break
+
+    // Coach's own plan (re)activated by an admin. Backs the celebration popup.
+    case "subscription_activated":
+      title = dict("Congratulations! Your plan is active", "subscriptionActivatedTitle")
+      body = dateText
+        ? fill(dict("Thank you for trusting Dupla! Your {tier} plan is active until {date}.", "subscriptionActivatedBody"), { ...params, date: dateText })
+        : fill(dict("Thank you for trusting Dupla! Your {tier} plan is now active.", "subscriptionActivatedBodyNoDate"), params)
+      break
+
+    // Trainee's monthly payment with their coach was confirmed. Backs the popup.
+    case "trainee_subscription_activated":
+      title = dict("Subscription Activated", "traineeSubscriptionActivatedTitle")
+      body = dateText
+        ? fill(dict("Your subscription with {name} was activated. It closes on {date}.", "traineeSubscriptionActivatedBody"), { ...params, date: dateText })
+        : fill(dict("Your subscription with {name} was activated.", "traineeSubscriptionActivatedBodyNoDate"), params)
       break
 
     default:

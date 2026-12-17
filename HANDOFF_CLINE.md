@@ -2446,3 +2446,93 @@ and the live `400` checks (span over 3700 days, impossible date `2026-02-31`, fl
 
 
 
+**Subscription state end to end, and the one-off activation celebration (2026-12-16).** A plan renewal, a lapse at
+midnight, a coach's extension or a cancelled link now shows up everywhere without a re-login, and a genuine activation
+gets a single celebratory modal.
+
+**One policy, read-only (no migration).** `utils/subscription.js` (new) is the single source of truth:
+`resolveEffectiveSubscription` (coach plan) and `resolveEffectiveCoachLink` (coach→trainee link). A row that still
+says `active` (or was left as `free` + `starter` by the cron/login downgrade) with `subscription_end_date < now`
+reports `status: 'expired'` and effective tier `starter`; `free` + a paid tier is an admin grant that never expires,
+and a row without an end date never expires. For the link, a missing row or end date is active (an invitation waiting
+for its first payment), `cancelled` / `inactive` / `free` / `expired` are dead, and a past end date is expired. Nothing
+here writes: `cron/checkSubscriptions.js` and the admin panel stay the only writers. `frontend/lib/subscription.ts`
+(new) mirrors the same policy for screens that are already open (`resolveEffectiveSubscription`,
+`resolveEffectiveCoachLink`, `traineePaymentState`, `ownSubscriptionFromUser`, `coachSubscriptionFromUser`,
+`effectivePlanTierFromUser`, `formatSubscriptionDate`), and `frontend/lib/use-now.ts` (new) is the minute tick those
+screens read (stops while hidden, catches up on focus / `pageshow`).
+
+**Session revalidation.** `controllers/auth.controller.js` now builds one payload (`buildSessionPayload` /
+`buildSessionResponse`) for login, Google sign-in, email verification and `GET /auth/me`: the raw columns mobile
+already reads plus `subscription` / `coachSubscription` computed server-side, with the link query ordered
+`subscription_end_date DESC NULLS LAST`. `GET /auth/me` answers `Cache-Control: no-store`, and `models/User.js#findById`
+selects `status`. `frontend/lib/session.tsx` (new) mounts `SessionProvider` once in `Dashboard` (`DashboardShell`): it
+revalidates `/auth/me` on mount, `visibilitychange`, `focus`, `pageshow`, `online` and a 60 s poll (events collapsed to
+one per 15 s), writes `setAuth` and re-renders only when the serialized payload changed, and exposes `user` / `refresh`.
+`sidebar.tsx`, `settings-view.tsx`, `trainees-view.tsx`, `trainee-overview.tsx`, `trainee-detail.tsx`,
+`revenue-view.tsx`, `workouts-view.tsx`, `assign-workout-modal.tsx` and `programs-view.tsx` read the effective state
+from the session instead of freezing a mount-time calculation; `assign-workout-modal` and `programs-view` gate capacity
+on `effectivePlanTierFromUser`; `workouts-view` derives its expiry lock at render; `use-refetch-on-focus.ts` now also
+listens to `pageshow`, so a mobile page restored from the bfcache no longer keeps a stale "Expired" badge.
+
+**Alerts, banners and roster dates.** `frontend/components/dashboard/subscription-alerts.tsx` (new) adds
+`SubscriptionAlerts` to the coach home — escalating stages from `frontend/lib/subscription-alert-state.ts` (new):
+15 days left → yellow, closable; 7 days → yellow, closable; 1 day → red, not closable; expired → red. A dismissal is
+stored in `localStorage` keyed by account id + `endDate` and only silences its own stage (closing the 15-day notice
+brings the banner back at 7 days). `ClientsExpiredAlert` (same file, mounted in `TraineesView`) lists clients whose
+coach-assigned payment is no longer live with the real end date. The roster card badges/date labels
+(`trainees.expired` / `inactive` / `locked` / `expiredOn` / `activeUntil`, both locales) and both
+`ManageSubscriptionModal`s (`manage-subscription-modal.tsx` and the copy in `revenue-view.tsx`) now use
+`traineePaymentState` / `resolveEffectiveCoachLink`, so the badge, the modal and the API agree on a payment that lapsed
+today. `settings-view.tsx` shows a trainee's coach link (`coach_subscription_status` / `coach_subscription_end_date`)
+as the effective subscription and reloads only the subscription fields on focus (`loadProfile("subscription")`), so a
+renewal is painted without overwriting a form draft. `controllers/user.controller.js` returns the effective
+`subscription` / `coachSubscription` plus `subscription_expired` / `subscription_days_left` (and the
+`coach_subscription_*` pair) on the profile and on `getCoachTrainees`, and `getUserById`. `trainee-overview.tsx` banners
+now carry the real date (`traineeOverview.subscriptionExpiringBanner` / `subscriptionExpiredBanner` gained `{date}`,
+plus the new `subscriptionExpiredAlert` fallback), prefer the freshly fetched profile over the cached session and
+refetch on focus; `trainee-detail.tsx` recomputes the status with `now`, colours `expired` / `cancelled` / `free` and
+reloads the profile as soon as the subscription modal saves an extension.
+
+**Activation notification + one-off celebration.** `controllers/admin.controller.js#updateSubscription` creates a
+`subscription_activated` row after `COMMIT` only when `startsNewPeriod && subscription_status === 'active'` (params:
+local `YYYY-MM-DD` date + the tier's display name), so re-saving the same active plan notifies nothing.
+`controllers/user.controller.js#updateTraineeSubscription` creates `trainee_subscription_activated` after `COMMIT` in
+the extension branch only (params: coach name + the stored end date); the cancel branch returns early and never
+notifies. Both wrap the insert in `try/catch` and only log on failure, so a notification problem can never undo or fail
+an activation. `services/notificationI18n.js` gains `subscriptionActivatedTitle` / `Body` / `BodyNoDate` and
+`traineeSubscriptionActivatedTitle` / `Body` / `BodyNoDate` in EN and ES, plus `formatNotificationDate` — which splits
+`YYYY-MM-DD` by hand (never `new Date("YYYY-MM-DD")`, which is UTC midnight) and formats it in UTC in the recipient's
+language. On the web, `frontend/lib/notifications.ts` adds both cases and a third `language` argument to
+`formatNotification(n, t, language)` (`formatDateParam` localizes the `date` param the same way);
+`notification-display.tsx` gives them the popup accents (gold `subscription_activated`, green
+`trainee_subscription_activated`); the language is threaded through `notification-toast-card.tsx`,
+`notification-popups.tsx`, `recent-activity.tsx`, `notifications-view.tsx` and `dashboard/page.tsx`.
+`frontend/lib/use-activation-notification.ts` (new) polls `GET /notifications` every 15 s plus on focus/visibility and
+returns the newest unread row of the signed-in role's type; `dismiss()` hides it immediately and PATCHes
+`/notifications/:id/read`. `frontend/components/dashboard/plan-activation-popup.tsx` (new, mounted once in
+`DashboardShell`) renders a Radix `Dialog` with a fixed 12-piece confetti layout (no `Math.random`, so no hydration
+hazard), a glow ring, `PartyPopper` for a coach / `BadgeCheck` for a trainee, and the formatted notification copy. It
+only celebrates a state that is true right now — a stale unread row from a lapsed period stays in the bell — and calls
+`useSession().refresh()` once per notification id when the cached session still carries the old plan. Every close path
+(CTA, ✕, Escape, overlay) runs `dismiss()`, so the unread row is the durable "only once" flag across reloads and
+devices. `notification-popups.tsx` skips the generic toast for the two types (the bell badge still refreshes and other
+types still chime); the bell and notification list still show the row. `frontend/app/globals.css` adds the
+`activation-pop` / `activation-ring` / `activation-confetti` keyframes with a `prefers-reduced-motion` override, and
+the component also stops rendering the ring/confetti under reduced motion. New locale keys: `planActivation.{cta,close}`
+and the five template keys in both `en.ts` and `es.ts`. No migration and no new dependency.
+
+**Validation (2026-12-16).** `node --check` on `controllers/admin.controller.js`, `controllers/auth.controller.js`,
+`controllers/user.controller.js`, `models/User.js`, `services/notificationI18n.js` and `utils/subscription.js`; a
+throwaway script (removed) asserted the effective-subscription / link cases (active vs past end, `free` + paid = grant,
+`free` + starter lapse, missing link = active, `cancelled` dead, camelCase session fields) and the EN/ES
+`subscription_activated` / `trainee_subscription_activated` copy with and without a date (`Mar 12, 2026` /
+`12 mar 2026`, `Apr 5, 2026` / `5 abr 2026`); `npx tsc --noEmit` clean; `npm run build` ✓ (16/16 pages, `BUILD_ID`
+`VzZD6m4GJYjBPwWaNKSKL`) and a PostCSS/Tailwind compile check confirmed the four activation rules are emitted. **Not
+yet verified in a browser:** reactivate a coach from `/admin` with a new period (gold modal once; re-saving the same
+active plan notifies nothing), coach *Confirm Extension* for a trainee (green modal), `cancel` notifies nothing, the
+once-only rule on every close path, bell still listing the row, no duplicate generic toast, a lapsed-plan unread row
+not popping up, reduced motion, and EN/ES title/body/date switching.
+
+
+

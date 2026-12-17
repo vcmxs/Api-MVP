@@ -1,9 +1,17 @@
 // controllers/admin.controller.js
 const pool = require('../config/database');
 const { SUBSCRIPTION_TIERS, isValidTier, getTierInfo } = require('../config/subscriptionTiers');
+const { createNotification } = require('./notification.controller');
 
 // Money helper: keep ledger values at 2 decimals (e.g. 24.00, 4.80, 2.40)
 const round2 = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+
+// Local YYYY-MM-DD (never shifts the day, unlike toISOString on a date-only value)
+function toDateOnly(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return undefined;
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 // Referral commission rate applied on top of the (possibly discounted) price
 const REFERRAL_COMMISSION_RATE = 0.10;
@@ -271,7 +279,26 @@ exports.updateSubscription = async (req, res) => {
         // --------------------------------
 
         await client.query('COMMIT');
-        res.json({ user: result.rows[0] });
+
+        const updatedUser = result.rows[0];
+        // A genuine new active period deserves the one-off "plan active"
+        // celebration (the dashboard popup reads this unread row). Re-saving the
+        // same active plan leaves `startsNewPeriod` false, so it never re-fires.
+        if (startsNewPeriod && updatedUser.subscription_status === 'active') {
+            try {
+                const finalTier = updatedUser.subscription_tier || 'starter';
+                const params = {
+                    tier: getTierInfo(finalTier)?.name || finalTier,
+                    ...(updatedUser.subscription_end_date ? { date: toDateOnly(updatedUser.subscription_end_date) } : {}),
+                };
+                await createNotification(updatedUser.id, JSON.stringify(params), JSON.stringify(params), 'subscription_activated', null);
+            } catch (notifErr) {
+                // Notification problems must never undo or fail the activation.
+                console.error('[Notifications] Failed to create subscription_activated:', notifErr.message);
+            }
+        }
+
+        res.json({ user: updatedUser });
     } catch (err) {
         try { await client.query('ROLLBACK'); } catch (rollbackErr) { /* connection may be gone */ }
         console.error('Update subscription error:', err);

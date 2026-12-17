@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import { apiFetch, getToken, getUserInfo } from "@/lib/api"
-import { useT } from "@/lib/i18n"
+import { useLanguage, useT } from "@/lib/i18n"
 import type { RawNotification } from "@/lib/notifications"
 import { playNotificationSound, unlockNotificationSound } from "@/lib/notification-sound"
 import { NotificationToastCard } from "./notification-toast-card"
@@ -13,6 +13,11 @@ import { NotificationToastCard } from "./notification-toast-card"
 // notifications show up right away when the user comes back.
 const POLL_INTERVAL_MS = 12000
 const MAX_POPUPS_PER_BURST = 3
+
+// These two get their own celebratory modal (`PlanActivationPopup`): the bell
+// and the push still fire, but the generic toast is skipped so the user never
+// gets two popups for the same event.
+const DEDICATED_POPUP_TYPES = new Set(["subscription_activated", "trainee_subscription_activated"])
 
 interface NotificationPopupsProps {
   /** Called when the user clicks a popup — usually opens the notifications tab. */
@@ -29,15 +34,18 @@ function timestamp(n: RawNotification): number {
 
 export function NotificationPopups({ onViewAll, onNew, onOpen }: NotificationPopupsProps) {
   const { t } = useT()
+  const { language } = useLanguage()
 
   // Refs keep the poller stable (single interval) while reading fresh props/translations
   const seenIdsRef = useRef<Set<number> | null>(null)
   const inFlightRef = useRef(false)
   const tRef = useRef(t)
+  const languageRef = useRef(language)
   const onViewAllRef = useRef(onViewAll)
   const onNewRef = useRef(onNew)
   const onOpenRef = useRef(onOpen)
   tRef.current = t
+  languageRef.current = language
   onViewAllRef.current = onViewAll
   onNewRef.current = onNew
   onOpenRef.current = onOpen
@@ -67,13 +75,19 @@ export function NotificationPopups({ onViewAll, onNew, onOpen }: NotificationPop
 
       if (fresh.length === 0) return
 
-      // Cascade: oldest first so they stack in chronological order
-      const ordered = [...fresh].sort((a, b) => a.id - b.id).slice(-MAX_POPUPS_PER_BURST)
-
+      // Bell badge still refreshes for every row, including the ones that get
+      // the dedicated celebration modal instead of a toast.
       onNewRef.current?.()
+
+      const toastable = fresh.filter((row) => !DEDICATED_POPUP_TYPES.has((row.type ?? "").toLowerCase()))
+      if (toastable.length === 0) return
+
+      // Cascade: oldest first so they stack in chronological order
+      const ordered = [...toastable].sort((a, b) => a.id - b.id).slice(-MAX_POPUPS_PER_BURST)
+
       // Chat messages get their own chime so a DM is recognizable without
       // looking at the screen.
-      const isMessage = fresh.some((row) => (row.type ?? "").toLowerCase() === "direct_message")
+      const isMessage = toastable.some((row) => (row.type ?? "").toLowerCase() === "direct_message")
       playNotificationSound(isMessage ? "message" : "default")
 
       for (const notification of ordered) {
@@ -82,6 +96,7 @@ export function NotificationPopups({ onViewAll, onNew, onOpen }: NotificationPop
             <NotificationToastCard
               notification={notification}
               t={tRef.current}
+              language={languageRef.current}
               onDismiss={() => toast.dismiss(id)}
               onOpen={() => {
                 toast.dismiss(id)

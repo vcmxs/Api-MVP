@@ -4,13 +4,13 @@ import { useEffect, useState } from "react"
 import { ActivityCard } from "./activity-card"
 import { Bell, Loader2 } from "lucide-react"
 import { apiFetch } from "@/lib/api"
-import { formatNotification } from "@/lib/notifications"
+import { formatNotification, type NotificationLanguage } from "@/lib/notifications"
 import type { RawNotification } from "@/lib/notifications"
 import { formatTimeAgo, getNotificationConfig } from "@/lib/notification-display"
-import { useT } from "@/lib/i18n"
+import { useLanguage, useT } from "@/lib/i18n"
 
-function notifToActivity(n: RawNotification, t?: any) {
-  const fmt = formatNotification(n, t)
+function notifToActivity(n: RawNotification, t?: any, language: NotificationLanguage = "es") {
+  const fmt = formatNotification(n, t, language)
   const { accentColor, icon } = getNotificationConfig(n.type, "h-5 w-5")
   const time = formatTimeAgo(n.createdAt ?? n.created_at, t)
 
@@ -23,6 +23,7 @@ interface RecentActivityProps {
 
 export function RecentActivity({ onViewAll }: RecentActivityProps) {
   const { t } = useT()
+  const { language } = useLanguage()
   const [activities, setActivities] = useState<ReturnType<typeof notifToActivity>[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -33,11 +34,11 @@ export function RecentActivity({ onViewAll }: RecentActivityProps) {
         const sorted = unread.sort(
           (a, b) => new Date(b.createdAt ?? b.created_at ?? 0).getTime() - new Date(a.createdAt ?? a.created_at ?? 0).getTime()
         )
-        setActivities(sorted.slice(0, 3).map(n => notifToActivity(n, t)))
+        setActivities(sorted.slice(0, 3).map(n => notifToActivity(n, t, language)))
       })
       .catch(() => setActivities([]))
       .finally(() => setLoading(false))
-  }, [t])
+  }, [t, language])
 
   return (
     <div className="space-y-3">

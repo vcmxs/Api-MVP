@@ -4,6 +4,8 @@ import { useState, useEffect } from "react"
 import { X, Loader2, Bell, CalendarDays, CreditCard } from "lucide-react"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import { cn, getLocalISOString } from "@/lib/utils"
+import { useNow } from "@/lib/use-now"
+import { formatSubscriptionDate, resolveEffectiveCoachLink } from "@/lib/subscription"
 
 export interface SubscriptionTrainee {
   id: number
@@ -47,9 +49,13 @@ export function ManageSubscriptionModal({ trainee, onClose, onUpdated }: Props) 
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
 
-  const isActive =
-    trainee.coachSubscriptionStatus === "active" ||
-    (trainee.coachSubscriptionEndDate ? new Date(trainee.coachSubscriptionEndDate) >= new Date() : false)
+  const now = useNow()
+  // Same rule as the roster badge and the API (see lib/subscription): a link
+  // whose end date already passed is not active even if the row says "active".
+  const isActive = !resolveEffectiveCoachLink(
+    { status: trainee.coachSubscriptionStatus, endDate: trainee.coachSubscriptionEndDate },
+    now
+  ).expired
 
   useEffect(() => {
     if (!coachId) return
@@ -126,7 +132,7 @@ export function ManageSubscriptionModal({ trainee, onClose, onUpdated }: Props) 
               <div className="text-right">
                 <p className="text-xs text-[#555555]">Ends</p>
                 <p className="text-sm font-bold text-white">
-                  {new Date(trainee.coachSubscriptionEndDate).toLocaleDateString()}
+                  {formatSubscriptionDate(trainee.coachSubscriptionEndDate, "en")}
                 </p>
               </div>
             )}

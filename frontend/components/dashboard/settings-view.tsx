@@ -1,12 +1,20 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { User, Bell, Shield, Globe, Trash2, Save, Eye, EyeOff, Loader2, UserMinus, Sparkles, ChevronRight } from "lucide-react"
 import { apiFetch, getUserInfo, clearAuth, getToken, setAuth } from "@/lib/api"
 import { isNotificationSoundEnabled, playNotificationSound, setNotificationSoundEnabled } from "@/lib/notification-sound"
 import { useT, useLanguage } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { useRouter } from "next/navigation"
+import { useNow } from "@/lib/use-now"
+import { useSession } from "@/lib/session"
+import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
+import {
+  formatSubscriptionDate,
+  resolveEffectiveCoachLink,
+  resolveEffectiveSubscription,
+} from "@/lib/subscription"
 
 // ── Sub-components ────────────────────────────────────────────────────────
 
@@ -83,7 +91,8 @@ export function SettingsView() {
   const router = useRouter()
   const { t } = useT()
   const { language: lang, setLanguage: setLang } = useLanguage()
-  const user = getUserInfo()
+  const { user: sessionUser } = useSession()
+  const user = sessionUser ?? getUserInfo()
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -107,6 +116,13 @@ export function SettingsView() {
   const [subTier, setSubTier] = useState("")
   const [subStart, setSubStart] = useState("")
   const [subEnd, setSubEnd] = useState("")
+  // Coach→trainee link (trainees): the payment that actually gates their access.
+  const [coachSubStatus, setCoachSubStatus] = useState("")
+  const [coachSubEnd, setCoachSubEnd] = useState("")
+
+  // Minute tick + focus refetch: a plan renewed (or lapsed) elsewhere shows up
+  // here without reloading the page.
+  const now = useNow()
 
   // Preferences (local only — no dedicated API endpoint)
   const [notificationsEnabled, setNotificationsEnabled] = useState(true)
@@ -142,12 +158,16 @@ export function SettingsView() {
     if (enabled) playNotificationSound("message")
   }
 
-  useEffect(() => {
+  // `full` hydrates the editable form (mount only). `subscription` re-reads just
+  // the plan/payment fields — used when the tab regains focus so a renewal is
+  // painted immediately without overwriting whatever the user is typing.
+  const loadProfile = useCallback(async (mode: "full" | "subscription" = "full") => {
     if (!user?.id) return
-    setLoading(true)
-    apiFetch<{ user?: Record<string, unknown> } & Record<string, unknown>>(`/users/${user.id}/profile`)
-      .then((data) => {
-        const p = (data.user ?? data) as Record<string, unknown>
+    if (mode === "full") setLoading(true)
+    try {
+      const data = await apiFetch<{ user?: Record<string, unknown> } & Record<string, unknown>>(`/users/${user.id}/profile`)
+      const p = (data.user ?? data) as Record<string, unknown>
+      if (mode === "full") {
         setName(String(p.name ?? ""))
         setEmail(String(p.email ?? ""))
         setPhone(String(p.phone ?? ""))
@@ -160,16 +180,27 @@ export function SettingsView() {
         setWeight(p.weight != null ? String(p.weight) : "")
         setNotes(String(p.notes ?? ""))
         setUsername(String(p.username ?? ""))
-        setSubStatus(String(p.subscription_status ?? p.subscriptionStatus ?? ""))
-        setSubTier(String(p.subscription_tier ?? p.subscriptionTier ?? ""))
-        setSubStart(String(p.subscription_start_date ?? p.subscriptionStartDate ?? ""))
-        setSubEnd(String(p.subscription_end_date ?? p.subscriptionExpiry ?? p.subscriptionEndDate ?? ""))
-        setCoachId(p.coach_id != null ? Number(p.coach_id) : null)
-        setCoachName(String(p.assigned_coach ?? ""))
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false))
+      }
+      setSubStatus(String(p.subscription_status ?? p.subscriptionStatus ?? ""))
+      setSubTier(String(p.subscription_tier ?? p.subscriptionTier ?? ""))
+      setSubStart(String(p.subscription_start_date ?? p.subscriptionStartDate ?? ""))
+      setSubEnd(String(p.subscription_end_date ?? p.subscriptionExpiry ?? p.subscriptionEndDate ?? ""))
+      setCoachSubStatus(String(p.coach_subscription_status ?? ""))
+      setCoachSubEnd(String(p.coach_subscription_end_date ?? ""))
+      setCoachId(p.coach_id != null ? Number(p.coach_id) : null)
+      setCoachName(String(p.assigned_coach ?? ""))
+    } catch {
+      // Keep whatever the form already shows.
+    } finally {
+      if (mode === "full") setLoading(false)
+    }
   }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    void loadProfile("full")
+  }, [loadProfile])
+
+  useRefetchOnFocus(() => { void loadProfile("subscription") })
 
   // ── Save profile ────────────────────────────────────────────────────────
 
@@ -253,20 +284,33 @@ export function SettingsView() {
 
   // ── Subscription helpers ────────────────────────────────────────────────
 
-  const displayStatus = (() => {
-    if (!subStatus) return ""
-    if (subEnd) {
-      const end = new Date(subEnd)
-      if (end < new Date()) return "expired"
-    }
-    return subStatus
-  })()
+  // Same policy as the API (`utils/subscription.js`): a trainee's access is the
+  // coach→trainee link, a coach's is the account plan. Re-evaluated with `now`
+  // so a payment that lapses while this page is open flips to expired on its own.
+  const isTrainee = user?.role?.toLowerCase() === "trainee"
+  const ownSub = resolveEffectiveSubscription(
+    { status: subStatus, tier: subTier, startDate: subStart, endDate: subEnd },
+    now
+  )
+  const hasCoachLink = Boolean(coachSubStatus || coachSubEnd)
+  const coachSub = resolveEffectiveCoachLink(
+    { status: coachSubStatus, endDate: coachSubEnd || subEnd },
+    now
+  )
+  const effective = isTrainee && hasCoachLink ? coachSub : ownSub
+  const subscriptionKnown = isTrainee
+    ? hasCoachLink || Boolean(subTier || subStart)
+    : Boolean(subStatus || subTier || subStart || subEnd)
 
-  const tierColor = subTier ? (tierColors[subTier.toLowerCase()] ?? "#888888") : null
+  const displayStatus = subscriptionKnown ? effective.status : ""
+  const displayTier = isTrainee ? subTier : ownSub.tier
+  const displayStart = isTrainee ? subStart : ownSub.startDate
+  const displayEnd = isTrainee && hasCoachLink ? coachSub.endDate : ownSub.endDate
 
-  const daysLeft = subEnd
-    ? Math.ceil((new Date(subEnd).getTime() - Date.now()) / 86400000)
-    : null
+  const tierColor = displayTier ? (tierColors[displayTier.toLowerCase()] ?? "#888888") : null
+
+  const daysLeft = effective.daysLeft
+  const isExpired = effective.expired
 
   // ── Render ──────────────────────────────────────────────────────────────
 
@@ -362,7 +406,7 @@ export function SettingsView() {
       </Section>
 
       {/* Subscription */}
-      {(displayStatus || subTier) && (
+      {(displayStatus || displayTier) && (
         <Section title={t.settings.subscription} icon={<Shield className="h-4 w-4" />}>
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -377,34 +421,34 @@ export function SettingsView() {
               )}
             </div>
 
-            {subTier && tierColor && (
+            {displayTier && tierColor && (
               <div className="flex items-center justify-between">
                 <span className="text-sm text-[#888888]">{t.settings.tier}</span>
                 <span
                   className="rounded px-2.5 py-1 text-xs font-bold uppercase tracking-wider"
                   style={{ backgroundColor: `${tierColor}22`, color: tierColor }}
                 >
-                  {subTier}
+                  {displayTier}
                 </span>
               </div>
             )}
 
-            {subStart && (
+            {displayStart && (
               <div className="flex items-center justify-between">
                 <span className="text-sm text-[#888888]">{t.settings.started}</span>
-                <span className="text-sm text-white">{new Date(subStart).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
+                <span className="text-sm text-white">{formatSubscriptionDate(displayStart, lang)}</span>
               </div>
             )}
 
-            {subEnd && (
+            {displayEnd && (
               <div className="flex items-center justify-between border-t border-white/[0.06] pt-4">
                 <span className="text-sm text-[#888888]">{t.settings.expires}</span>
                 <div className="text-right">
-                  <p className="text-sm text-white">{new Date(subEnd).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</p>
-                  {daysLeft !== null && daysLeft <= 7 && daysLeft >= 0 && (
+                  <p className={cn("text-sm", isExpired ? "text-[#ff4444]" : "text-white")}>{formatSubscriptionDate(displayEnd, lang)}</p>
+                  {daysLeft !== null && daysLeft <= 7 && daysLeft >= 0 && !isExpired && (
                     <p className="text-xs font-semibold text-[#ffd700]">⚠ {daysLeft}{t.settings.daysLeft}</p>
                   )}
-                  {daysLeft !== null && daysLeft < 0 && (
+                  {isExpired && (
                     <p className="text-xs font-semibold text-[#ff4444]">{t.settings.expired}</p>
                   )}
                 </div>

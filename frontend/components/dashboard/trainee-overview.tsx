@@ -2,8 +2,12 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react"
 import { apiFetch, getUserInfo } from "@/lib/api"
-import { useT } from "@/lib/i18n"
+import { useLanguage, useT } from "@/lib/i18n"
 import { cn, getLocalISOString } from "@/lib/utils"
+import { useNow } from "@/lib/use-now"
+import { useSession, type SessionUser } from "@/lib/session"
+import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
+import { formatSubscriptionDate, resolveEffectiveCoachLink } from "@/lib/subscription"
 import {
   buildStreakDays,
   computeStreak,
@@ -34,11 +38,6 @@ import {
 const STREAK_WINDOW_DAYS = 120
 
 // --- Helper Functions ---
-function calculateExpiry(endDate?: string) {
-  if (!endDate) return null
-  const diff = new Date(endDate).getTime() - new Date().getTime()
-  return Math.ceil(diff / (1000 * 60 * 60 * 24))
-}
 
 function calculateTotalWorkouts(workouts: any[]) {
   return workouts.filter(w => w.status === 'completed').length
@@ -46,7 +45,12 @@ function calculateTotalWorkouts(workouts: any[]) {
 
 export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, opts?: { keep?: boolean }) => void }) {
   const { t } = useT()
-  const user = getUserInfo()
+  const { language } = useLanguage()
+  const { user: sessionUser } = useSession()
+  const user = (sessionUser ?? getUserInfo()) as SessionUser | null
+  // Re-evaluated every minute while the tab is visible, so a payment that lapses
+  // (or a renewal) changes the card and banners with no reload.
+  const now = useNow()
   const [workouts, setWorkouts] = useState<any[]>([])
   const [nutrition, setNutrition] = useState<any>(null)
   const [weightHistory, setWeightHistory] = useState<any[]>([])
@@ -61,8 +65,22 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
   const [moodToday, setMoodToday] = useState<MoodCheckin[]>([])
   const [moodDialogOpen, setMoodDialogOpen] = useState(false)
   
-  const expiryDays = calculateExpiry(user?.coachSubscriptionEndDate ?? user?.coach_subscription_end_date)
-  const isExpired = expiryDays !== null && expiryDays < 0
+  // The freshly fetched profile wins over the cached session: it is what the
+  // coach's extension writes, and it is refreshed on focus below.
+  const coachEndDate =
+    profile?.coach_subscription_end_date ??
+    profile?.coachSubscription?.endDate ??
+    user?.coachSubscriptionEndDate ??
+    user?.coach_subscription_end_date
+  const coachRawStatus =
+    profile?.coach_subscription_status ??
+    profile?.coachSubscription?.rawStatus ??
+    user?.coachSubscriptionStatus ??
+    user?.coach_subscription_status
+  const subscription = resolveEffectiveCoachLink({ status: coachRawStatus, endDate: coachEndDate }, now)
+  const expiryDays = subscription.daysLeft
+  const isExpired = subscription.expired
+  const subscriptionEndLabel = formatSubscriptionDate(subscription.endDate, language)
 
   const fetchData = useCallback(async () => {
     if (!user?.id) return
@@ -138,6 +156,10 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
     fetchData()
   }, [fetchData])
 
+  // Coming back to the app after the coach renewed is exactly when the old
+  // end date would still be on screen.
+  useRefetchOnFocus(fetchData)
+
   // Process data for UI
   const workoutsCompleted = calculateTotalWorkouts(workouts)
 
@@ -194,7 +216,9 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
                         workouts.filter(w => new Date(w.scheduledDate) >= new Date() && w.status !== 'completed')
                                 .sort((a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime())[0]
 
-  const currentWeight = weightHistory.length > 0 ? parseFloat(weightHistory[weightHistory.length - 1].weight) : (user?.weight ?? '--')
+  const currentWeight: number | string = weightHistory.length > 0
+    ? parseFloat(weightHistory[weightHistory.length - 1].weight)
+    : ((user?.weight as number | undefined) ?? '--')
   let weightTrend = 0
   if (weightHistory.length >= 2) {
     const prev = parseFloat(weightHistory[0].weight)
@@ -216,7 +240,9 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
         <div className="flex items-center gap-3 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-5 py-3 text-yellow-500">
           <AlertTriangle className="h-5 w-5 shrink-0" />
           <p className="text-sm font-medium">
-            {t.traineeOverview.subscriptionExpiringBanner.replace('{days}', String(expiryDays))}
+            {t.traineeOverview.subscriptionExpiringBanner
+              .replace('{days}', String(expiryDays))
+              .replace('{date}', subscriptionEndLabel)}
           </p>
         </div>
       )}
@@ -224,7 +250,11 @@ export function TraineeOverview({ onChangeTab }: { onChangeTab: (tab: string, op
       {isExpired && (
         <div className="flex items-center gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-5 py-3 text-red-500">
           <Lock className="h-5 w-5 shrink-0" />
-          <p className="text-sm font-medium">{t.traineeOverview.subscriptionExpiredBanner}</p>
+          <p className="text-sm font-medium">
+            {subscriptionEndLabel
+              ? t.traineeOverview.subscriptionExpiredBanner.replace('{date}', subscriptionEndLabel)
+              : t.traineeOverview.subscriptionExpiredAlert}
+          </p>
         </div>
       )}
 

@@ -9,7 +9,7 @@ import { apiFetch } from "@/lib/api"
 import { formatNotification } from "@/lib/notifications"
 import { formatTimeAgo, getNotificationConfig } from "@/lib/notification-display"
 import { getNotificationTarget } from "@/lib/notification-target"
-import { useT } from "@/lib/i18n"
+import { useLanguage, useT } from "@/lib/i18n"
 
 // ── API types ─────────────────────────────────────────────────────────────
 
@@ -36,6 +36,7 @@ export function NotificationsView({
   onOpen?: (n: ApiNotification) => void
 } = {}) {
   const { t } = useT()
+  const { language } = useLanguage()
   const [notifications, setNotifications] = useState<ApiNotification[]>([])
   const [loading, setLoading] = useState(false)
   const [showClearDialog, setShowClearDialog] = useState(false)
@@ -168,7 +169,7 @@ export function NotificationsView({
             // Rows that lead somewhere show a chevron (chat, workout, notes).
             const canNavigate = getNotificationTarget(n).kind !== "none"
 
-            const fmt = formatNotification(n, t)
+            const fmt = formatNotification(n, t, language)
             return (
               <div
                 key={n.id}

@@ -16,6 +16,7 @@ import { getCoachNoteDraft } from "@/lib/exercise-notes"
 import { useT } from "@/lib/i18n"
 import { normalizeLoadUnit, type LoadUnit } from "@/lib/format"
 import { isPaymentInactive } from "@/lib/trainee-payment"
+import { effectivePlanTierFromUser } from "@/lib/subscription"
 import { ExercisePickerSheet } from "./exercise-picker-sheet"
 import { BackButton } from "./back-button"
 import { EffortFields, type EffortPatch } from "./effort-fields"
@@ -324,10 +325,9 @@ export function AssignWorkoutModal({
       const data = await apiFetch<Trainee[] | { trainees: Trainee[] }>(`/coaches/${user.id}/trainees`)
       const fetched = Array.isArray(data) ? data : ((data as { trainees: Trainee[] }).trainees ?? [])
       
-      const endDate = user.subscription_end_date ?? user.subscriptionEndDate ?? user.subscriptionExpiry ?? user.coachSubscriptionEndDate ?? user.coach_subscription_end_date
-      const isSubExpired = endDate ? new Date(endDate).getTime() < Date.now() : false
-      const rawTier = user.subscriptionTier ?? user.subscription_tier ?? "starter"
-      const userTier = isSubExpired ? "starter" : rawTier
+      // Effective plan read from the freshest cached session (kept current by
+      // `SessionProvider`): a lapsed paid period already counts as Starter.
+      const userTier = effectivePlanTierFromUser(getUserInfo() ?? user)
       const currentLimit = getTraineeLimit(userTier)
       
       const realTrainees = fetched.filter(t => t.id !== user.id).map((t, i) => ({

@@ -18,10 +18,13 @@ import {
   Gift,
   Apple,
 } from "lucide-react"
-import { getUserInfo, clearAuth, apiFetch } from "@/lib/api"
+import { getUserInfo, clearAuth } from "@/lib/api"
 import { useT } from "@/lib/i18n"
 import { useRouter } from "next/navigation"
-import { useState, useEffect } from "react"
+import { useState } from "react"
+import { useSession } from "@/lib/session"
+import { useNow } from "@/lib/use-now"
+import { ownSubscriptionFromUser } from "@/lib/subscription"
 import { PricingPlansModal } from "./pricing-plans-modal"
 
 const tierColors: Record<string, string> = {
@@ -77,21 +80,18 @@ interface SidebarProps {
 export function Sidebar({ activeTab, onTabChange, collapsed, onToggleCollapse }: SidebarProps) {
   const router = useRouter()
   const { t } = useT()
-  const user = getUserInfo()
+  const { user: sessionUser } = useSession()
+  const user = sessionUser ?? getUserInfo()
   const userInitials = user?.name
     ? user.name.split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase()
     : "?"
 
-  const initialTier = user?.subscription_tier ?? user?.subscriptionTier ?? null
-  const [tier, setTier] = useState<string | null>(initialTier)
+  // The badge follows the effective plan: a renewal (admin upgrade) or a lapse
+  // shows up as soon as the session revalidates, and the minute tick catches a
+  // paid period ending while the tab is open (see lib/subscription).
+  const now = useNow()
+  const tier = ownSubscriptionFromUser(user, now)?.tier ?? null
   const [isPricingOpen, setIsPricingOpen] = useState(false)
-
-  useEffect(() => {
-    if (!user?.id) return
-    apiFetch<{ subscription_tier?: string; subscriptionTier?: string; status?: string }>(`/users/${user.id}/profile`)
-      .then((data) => setTier(data.subscription_tier ?? data.subscriptionTier ?? null))
-      .catch(() => {})
-  }, [user?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const tierColor = tier ? (tierColors[tier] ?? tierColors[tier.toLowerCase()] ?? "#888888") : null
 

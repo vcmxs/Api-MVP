@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import {
   ArrowLeft, BarChart3, Apple, MessageCircle, CreditCard, Plus,
   ChevronDown, ChevronUp, Dumbbell, Mail, Phone,
@@ -12,9 +12,12 @@ import { AssignWorkoutModal } from "./assign-workout-modal"
 import { MoodHistoryDialog, moodFace, type MoodCheckin } from "./mood-checkin-sheet"
 import { ManageSubscriptionModal } from "./manage-subscription-modal"
 import { apiFetch, getUserInfo } from "@/lib/api"
-import { useT } from "@/lib/i18n"
+import { useLanguage, useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { formatLoad } from "@/lib/format"
+import { useNow } from "@/lib/use-now"
+import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
+import { formatSubscriptionDate, resolveEffectiveCoachLink } from "@/lib/subscription"
 import { WorkoutDetailSheet, type DisplayWorkout } from "./workouts-view"
 import type { ApiTrainee } from "./trainees-view"
 
@@ -172,8 +175,11 @@ const getSubscriptionStatusColor = (status?: string) => {
   switch (status?.toLowerCase()) {
     case "active": return { bg: "rgba(0,255,136,0.15)", text: "#00ff88" }
     case "inactive":
+    case "expired":
+    case "cancelled":
     case "blocked": return { bg: "rgba(255,68,68,0.15)", text: "#ff4444" }
     case "expiring": return { bg: "rgba(255,215,0,0.15)", text: "#ffd700" }
+    case "free": return { bg: "rgba(0,255,255,0.15)", text: "#00ffff" }
     default: return { bg: "rgba(255,255,255,0.08)", text: "#888888" }
   }
 }
@@ -191,7 +197,11 @@ interface TraineeDetailProps {
 
 export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessages, onOpenNutrition, onTraineeUnlinked }: TraineeDetailProps) {
   const { t } = useT()
+  const { language } = useLanguage()
   const user = getUserInfo()
+  // Minute tick + focus refetch keep this page's payment state current while
+  // the coach has the client open (see lib/subscription).
+  const now = useNow()
   const [profile, setProfile] = useState<ApiProfile | null>(null)
   const [workouts, setWorkouts] = useState<ApiWorkout[]>([])
   const [notes, setNotes] = useState<ApiNote[]>([])
@@ -225,11 +235,17 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
     return d
   })
 
-  useEffect(() => {
-    // Fetch full profile
-    apiFetch<ApiProfile>(`/users/${trainee.id}/profile`)
+  // Reloaded when the subscription modal saves an extension: the page's status
+  // and end date update right away instead of waiting for a remount.
+  const loadProfile = useCallback(() => {
+    return apiFetch<ApiProfile>(`/users/${trainee.id}/profile`)
       .then((data) => setProfile(data))
       .catch(() => setProfile(null))
+  }, [trainee.id])
+
+  useEffect(() => {
+    // Fetch full profile
+    void loadProfile()
 
     // Fetch workouts
     setWorkoutsLoading(true)
@@ -251,7 +267,10 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
         setMoodLatest(Array.isArray(data?.checkins) && data.checkins[0] ? data.checkins[0] : null)
       })
       .catch(() => { setMoodEnabled(false); setMoodLatest(null) })
-  }, [trainee.id])
+  }, [trainee.id, loadProfile])
+
+  // Coming back to the tab is when a payment renewed elsewhere should show up.
+  useRefetchOnFocus(loadProfile)
 
   // Unlink this trainee from the signed-in coach (removes the coach_trainee row)
   const handleUnlink = async () => {
@@ -326,6 +345,16 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
     subscriptionStatus: profile?.coach_subscription_status ?? profile?.subscription_status ?? profile?.subscriptionStatus ?? trainee.coach_subscription_status ?? trainee.subscriptionStatus ?? trainee.status,
     subscriptionExpiry: profile?.coach_subscription_end_date ?? profile?.subscription_end_date ?? profile?.subscriptionExpiry ?? trainee.coach_subscription_end_date ?? trainee.subscriptionExpiry,
   }
+
+  // Effective payment state: a link whose end date already passed reads
+  // "expired" without waiting for anyone to rewrite the row, and the minute
+  // tick picks that up on its own.
+  const subscriptionRawStatus = String(display.subscriptionStatus ?? "").toLowerCase()
+  const subscriptionLink = resolveEffectiveCoachLink(
+    { status: subscriptionRawStatus, endDate: display.subscriptionExpiry },
+    now
+  )
+  const subscriptionStatus = subscriptionRawStatus === "blocked" ? display.subscriptionStatus : subscriptionLink.status
 
   const tier = display.subscriptionTier?.toUpperCase() ?? ""
   const tierColor = tierColors[tier] ?? tierColors[display.subscriptionTier ?? ""] ?? "#888888"
@@ -706,17 +735,17 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
                 </div>
               )}
 
-              {display.subscriptionStatus && (
+              {subscriptionStatus && (
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#888888]">{t.traineeDetail.status}</span>
                   <span
                     className="rounded-full px-2.5 py-1 text-xs font-semibold uppercase"
                     style={{
-                      backgroundColor: getSubscriptionStatusColor(display.subscriptionStatus).bg,
-                      color: getSubscriptionStatusColor(display.subscriptionStatus).text,
+                      backgroundColor: getSubscriptionStatusColor(subscriptionStatus).bg,
+                      color: getSubscriptionStatusColor(subscriptionStatus).text,
                     }}
                   >
-                    {display.subscriptionStatus}
+                    {subscriptionStatus}
                   </span>
                 </div>
               )}
@@ -724,7 +753,9 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
               {display.subscriptionExpiry && (
                 <div className="flex items-center justify-between border-t border-white/[0.08] pt-4">
                   <span className="text-sm text-[#888888]">{t.traineeDetail.expires}</span>
-                  <span className="text-sm font-medium text-white">{display.subscriptionExpiry}</span>
+                  <span className={cn("text-sm font-medium", subscriptionLink.expired ? "text-[#ff4444]" : "text-white")}>
+                    {formatSubscriptionDate(display.subscriptionExpiry, language) || display.subscriptionExpiry}
+                  </span>
                 </div>
               )}
 
@@ -797,9 +828,12 @@ export function TraineeDetail({ trainee, onBack, onOpenProgression, onOpenMessag
             id: trainee.id,
             name: trainee.name,
             coachSubscriptionEndDate: display.subscriptionExpiry,
-            coachSubscriptionStatus: display.subscriptionStatus,
+            coachSubscriptionStatus: subscriptionStatus,
           }}
           onClose={() => setShowSubModal(false)}
+          // Re-read the profile as soon as the extension is saved so this page
+          // (and the roster/KPIs behind it) stop showing the old end date.
+          onUpdated={() => { void loadProfile() }}
         />
       )}
 

@@ -11,9 +11,14 @@ import {
 } from "@/components/ui/dialog"
 import { apiFetch, getUserInfo } from "@/lib/api"
 import type { CoachInvite } from "@/lib/coach-invite"
-import { useT } from "@/lib/i18n"
+import { useLanguage, useT } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { formatTraineeLimit, getTraineeLimit } from "@/lib/subscription-tiers"
+import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
+import { useSession } from "@/lib/session"
+import { useNow } from "@/lib/use-now"
+import { formatSubscriptionDate, ownSubscriptionFromUser, traineePaymentState } from "@/lib/subscription"
+import { ClientsExpiredAlert } from "./subscription-alerts"
 
 export interface ApiTrainee {
   id: number
@@ -28,24 +33,23 @@ export interface ApiTrainee {
   status?: string
   coach_subscription_status?: string
   coach_subscription_end_date?: string
+  /** Effective flag computed by the API (`utils/subscription.js`). */
+  coach_subscription_expired?: boolean
+  coach_subscription_days_left?: number | null
   isOverLimit?: boolean
 }
 
-function TraineeCard({ trainee, onClick, isOverLimit }: { trainee: ApiTrainee; onClick: () => void; isOverLimit?: boolean }) {
+function TraineeCard({ trainee, onClick, isOverLimit, now }: { trainee: ApiTrainee; onClick: () => void; isOverLimit?: boolean; now: number }) {
   const { t } = useT()
+  const { language } = useLanguage()
+  // `now` comes from the roster's single minute tick: a payment that lapses
+  // while the roster is open flips the badge without a refetch or a reload
+  // (and without one interval per card).
   const isBlocked = trainee.status === "blocked"
-  
-  // Calculate if subscription is expired
-  let isExpired = false
-  const expiry = trainee.coach_subscription_end_date ?? trainee.subscriptionExpiry
-  if (expiry) {
-    // Treat as expired if the expiry date has passed
-    const diff = new Date(expiry).getTime() - new Date().getTime()
-    isExpired = Math.ceil(diff / (1000 * 60 * 60 * 24)) < 0
-  }
-  
-  const subStatus = trainee.coach_subscription_status ?? trainee.subscriptionStatus ?? trainee.status
-  const isInactive = subStatus === "inactive" || subStatus === "cancelled" || subStatus === "free"
+  const payment = traineePaymentState(trainee, now)
+  const isExpired = payment.state === "expired"
+  const isInactive = payment.state === "inactive"
+  const endLabel = formatSubscriptionDate(payment.endDate, language)
 
   return (
     <button
@@ -72,8 +76,16 @@ function TraineeCard({ trainee, onClick, isOverLimit }: { trainee: ApiTrainee; o
               : "bg-[#00ff88]/15 text-[#00ff88]"
           }`}
         >
-          {isOverLimit ? "Locked" : isBlocked ? t.trainees.blocked : isExpired ? "Expired" : isInactive ? "Inactive" : t.trainees.active}
+          {isOverLimit ? t.trainees.locked : isBlocked ? t.trainees.blocked : isExpired ? t.trainees.expired : isInactive ? t.trainees.inactive : t.trainees.active}
         </div>
+        {endLabel && !isBlocked && (
+          <span className={cn("text-[11px]", payment.expired ? "text-[#ff4444]/80" : "text-[#555555]")}>
+            {(payment.expired
+              ? t.trainees.expiredOn
+              : t.trainees.activeUntil
+            ).replace("{date}", endLabel)}
+          </span>
+        )}
         {trainee.subscriptionTier && (
           <span className="text-xs text-[#555555] uppercase tracking-wider">
             {trainee.subscriptionTier}
@@ -90,7 +102,9 @@ interface TraineesViewProps {
 
 export function TraineesView({ onSelectTrainee }: TraineesViewProps) {
   const { t } = useT()
-  const user = getUserInfo()
+  const { user: sessionUser } = useSession()
+  const user = sessionUser ?? getUserInfo()
+  const now = useNow()
   const [trainees, setTrainees] = useState<ApiTrainee[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -122,6 +136,11 @@ export function TraineesView({ onSelectTrainee }: TraineesViewProps) {
   useEffect(() => {
     fetchTrainees()
   }, [fetchTrainees])
+
+  // Coming back to the tab (or restoring the page from the mobile bfcache) is
+  // when a roster shows a payment the coach already renewed. The hook overlaps
+  // the mount effect, so the first trigger is collapsed.
+  useRefetchOnFocus(fetchTrainees)
 
   // Shareable invite link (coach → trainee). Separate from the Win-Win code.
   const fetchInvite = useCallback(async () => {
@@ -198,10 +217,9 @@ export function TraineesView({ onSelectTrainee }: TraineesViewProps) {
     }
   }
 
-  const endDate = user?.subscription_end_date ?? user?.subscriptionEndDate ?? user?.subscriptionExpiry ?? user?.coachSubscriptionEndDate ?? user?.coach_subscription_end_date
-  const isSubExpired = endDate ? new Date(endDate).getTime() < Date.now() : false
-  const rawTier = user?.subscriptionTier ?? user?.subscription_tier ?? "starter"
-  const userTier = isSubExpired ? "starter" : rawTier
+  // Effective plan: a lapsed paid period already reads as Starter, a renewal
+  // reads as the new tier, as soon as the session revalidates (see lib/subscription).
+  const userTier = ownSubscriptionFromUser(user, now)?.tier ?? String(user?.subscriptionTier ?? user?.subscription_tier ?? "starter")
   const currentLimit = getTraineeLimit(userTier)
   
   const tierColors: Record<string, string> = {
@@ -349,6 +367,9 @@ export function TraineesView({ onSelectTrainee }: TraineesViewProps) {
         {inviteError && <p className="mt-2 text-[11px] text-[#ff4444]">{inviteError}</p>}
       </div>
 
+      {/* Clients whose payment lapsed: roster-level alert, not on the home screen */}
+      <ClientsExpiredAlert trainees={trainees} now={now} />
+
       {/* Error */}
       {error && (
         <div className="flex items-center justify-between rounded-xl border border-[#ff4444]/20 bg-[#ff4444]/10 px-4 py-3 text-sm text-[#ff4444]">
@@ -392,6 +413,7 @@ export function TraineesView({ onSelectTrainee }: TraineesViewProps) {
               key={trainee.id}
               trainee={trainee}
               isOverLimit={trainee.isOverLimit}
+              now={now}
               onClick={() => onSelectTrainee?.(trainee)}
             />
           ))}

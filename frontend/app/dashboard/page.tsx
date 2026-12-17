@@ -32,7 +32,10 @@ import { formatTimeAgo } from "@/lib/notification-display"
 import { NotificationPopups } from "@/components/notifications/notification-popups"
 import { useAppVersion } from "@/lib/use-app-version"
 import { useRefetchOnFocus } from "@/lib/use-refetch-on-focus"
-import { useT } from "@/lib/i18n"
+import { SessionProvider, useSession } from "@/lib/session"
+import { SubscriptionAlerts } from "@/components/dashboard/subscription-alerts"
+import { PlanActivationPopup } from "@/components/dashboard/plan-activation-popup"
+import { useLanguage, useT } from "@/lib/i18n"
 
 
 // ── Notification bell helpers ─────────────────────────────────────────────
@@ -52,7 +55,17 @@ interface BellNotif {
 // ── Dashboard ─────────────────────────────────────────────────────────────
 
 export default function Dashboard() {
+  return (
+    <SessionProvider>
+      <DashboardShell />
+    </SessionProvider>
+  )
+}
+
+function DashboardShell() {
   const { t } = useT()
+  const { language } = useLanguage()
+  const { user: sessionUser } = useSession()
 
   const [activeTab, setActiveTab] = useState("overview")
   const [selectedTrainee, setSelectedTrainee] = useState<ApiTrainee | null>(null)
@@ -89,8 +102,10 @@ export default function Dashboard() {
     }
   }, [])
 
-  // Resolve user ONLY on client — never during SSR
-  const user = isMounted ? getUserInfo() : null
+  // Resolve user ONLY on client — never during SSR. `SessionProvider`
+  // revalidates the cached session against `/auth/me`, so its copy is the one
+  // that stays current while the tab is open (plan renewals, lapses, coach link).
+  const user = isMounted ? (sessionUser ?? getUserInfo()) : null
   const userInitials = user?.name
     ? user.name.split(" ").map((n: string) => n[0]).join("").slice(0, 2).toUpperCase()
     : "??"
@@ -315,7 +330,7 @@ export default function Dashboard() {
                   ) : (
                     <div className="divide-y divide-white/[0.05]">
                       {bellNotifs.map((n) => {
-                        const fmt = formatNotification(n, t)
+                        const fmt = formatNotification(n, t, language)
                         return (
                           <div
                             key={n.id}
@@ -370,6 +385,7 @@ export default function Dashboard() {
                 <TraineeOverview onChangeTab={changeTab} />
               ) : (
                 <>
+                  <SubscriptionAlerts />
                   <div className="grid gap-6 md:grid-cols-2">
                     <KPICard
                       title={t.kpi.activeTrainees}
@@ -492,6 +508,10 @@ export default function Dashboard() {
         onOpen={(n) => { openNotificationTarget(n) }}
         onNew={fetchBellNotifs}
       />
+
+      {/* One-off celebration modal: coach plan reactivated / trainee's monthly
+          payment activated. Reads its own unread notification row. */}
+      <PlanActivationPopup />
 
       <BlastMessageModal open={blastOpen} onOpenChange={setBlastOpen} />
     </div>

@@ -177,3 +177,88 @@
 .animate-float {
   animation: float 6s ease-in-out infinite;
 }
+
+/* ── Plan / monthly payment activation popup ───────────────────────────────
+   CSS-only celebration (no animation library): the icon pops with a springy
+   overshoot, a ring expands and fades around it and a handful of confetti
+   pieces fall inside the card (`overflow-hidden`). The component skips
+   rendering the ring/confetti under `prefers-reduced-motion`; the media query
+   below is the safety net for the icon pop. */
+@keyframes activation-pop {
+  0% {
+    transform: scale(0.55);
+    opacity: 0;
+  }
+
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+
+  80% {
+    transform: scale(0.96);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+.activation-pop {
+  animation: activation-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes activation-ring {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.8;
+  }
+
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+.activation-ring {
+  border: 2px solid;
+  animation: activation-ring 1.4s ease-out 0.2s 2 both;
+}
+
+@keyframes activation-confetti-fall {
+  0% {
+    transform: translate3d(0, -16px, 0) rotate(0deg);
+    opacity: 0;
+  }
+
+  12% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: translate3d(var(--confetti-drift, 0px), 340px, 0) rotate(540deg);
+    opacity: 0;
+  }
+}
+
+.activation-confetti {
+  opacity: 0;
+  animation-name: activation-confetti-fall;
+  animation-timing-function: cubic-bezier(0.25, 0.6, 0.4, 1);
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  .activation-pop,
+  .activation-ring,
+  .activation-confetti {
+    animation: none;
+  }
+
+  .activation-ring,
+  .activation-confetti {
+    display: none;
+  }
+}
