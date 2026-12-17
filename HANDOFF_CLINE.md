@@ -2536,3 +2536,24 @@ not popping up, reduced motion, and EN/ES title/body/date switching.
 
 
 
+**Deployed to production (2026-12-17).** `git push origin main` moved `38ef1b9..671c565` (commit `671c565`,
+37 files, +2037/−406); Railway and Vercel redeployed on their own and no migration was needed (nothing in the schema
+or dependencies changed). Live right after the redeploy:
+
+- `GET /api/v1/version` → `{"build":"671c5659b3db49e15e13e84066e7bf213a47f9af","api":"v1","startedAt":"2026-12-17T21:13:38.794Z"}`
+  (previously `38ef1b96…`, `2026-12-16T03:18:08.532Z`).
+- `GET /auth/me` and `GET /notifications` answer `401` unauthenticated with `Cache-Control: no-store`, and
+  `GET /exercises?search=zancada&limit=3` still answers `200`.
+- Vercel: `https://duplagym.vercel.app/dashboard` and `/login` → `200`, and the served chunks
+  `/_next/static/chunks/0w2jiq7._-_p7.js` and `/_next/static/chunks/00~_heevrvm6c.js` carry `planActivation`,
+  `subscriptionAlerts`, `planExpiredTitle`, `clientsExpiredTitle`, `traineeSubscriptionActivatedTitle` and
+  `¡A entrenar!`, so the new locale keys and components are in the deployed bundle.
+
+**Still owed:** browser QA of the activation popup (reactivate a coach from `/admin` with a new period → gold modal
+once; re-saving the same active plan notifies nothing; coach *Confirm Extension* → green modal; `cancel` notifies
+nothing; once-only on every close path; bell still lists the row; no duplicate generic toast; a lapsed-plan unread row
+does not pop; reduced motion; EN/ES copy and dates) and the subscription banners/roster states after a renewal or a
+lapse.
+
+
+
